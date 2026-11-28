@@ -25,11 +25,10 @@ use crate::config;
 use crate::filters::Filter;
 use crate::filters::biquad::{Biquad, BiquadCoefficients};
 
-use crate::NewValue;
 use crate::PrcFmt;
 use crate::ProcessingParameters;
 use crate::Res;
-use crate::utils::decibels::gain_from_value;
+use crate::utils::decibels::{db_to_linear, gain_from_value};
 
 #[derive(Clone, Debug)]
 pub struct Gain {
@@ -73,6 +72,8 @@ pub struct Volume {
 }
 
 impl Volume {
+    const MUTE_RAMP_DB: PrcFmt = -100.0;
+
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         name: &str,
@@ -88,22 +89,25 @@ impl Volume {
         let name = name.to_string();
         let ramptime_in_chunks =
             (ramp_time_ms / (1000.0 * chunksize as f32 / samplerate as f32)).round() as usize;
-        let current_volume_with_mute = if mute { -100.0 } else { current_volume };
-        let target_linear_gain = if mute {
-            0.0
+        let target_volume = current_volume.min(limit);
+        let current_volume = if mute {
+            Self::MUTE_RAMP_DB.min(target_volume as PrcFmt)
         } else {
-            let tempgain: PrcFmt = 10.0;
-            tempgain.powf(current_volume as PrcFmt / 20.0)
+            target_volume as PrcFmt
         };
         Self {
             name,
             ramptime_in_chunks,
-            current_volume: current_volume_with_mute as PrcFmt,
-            ramp_start: current_volume as PrcFmt,
-            ramp_end: current_volume_with_mute as PrcFmt,
+            current_volume,
+            ramp_start: current_volume,
+            ramp_end: current_volume,
             ramp_start_step: 1,
-            target_volume: current_volume,
-            target_linear_gain,
+            target_volume,
+            target_linear_gain: if mute {
+                0.0
+            } else {
+                db_to_linear(current_volume)
+            },
             mute,
             opening: false,
             ramp_step: 0,
@@ -150,11 +154,14 @@ impl Volume {
         let (start, change) = self.ramp_chunk_db();
         let stepsize = change / self.chunksize as PrcFmt;
         (0..self.chunksize)
-            .map(|val| (PrcFmt::coerce(10.0)).powf((start + val as PrcFmt * stepsize) / 20.0))
+            .map(|val| db_to_linear(start + val as PrcFmt * stepsize))
             .collect()
     }
 
     fn prepare_processing(&mut self) {
+        if self.ramp_step == 0 {
+            self.current_volume = self.ramp_end;
+        }
         let shared_vol = self.processing_params.target_volume(self.fader);
         let shared_mute = self.processing_params.is_mute(self.fader);
 
@@ -173,37 +180,38 @@ impl Volume {
             if self.mute != shared_mute {
                 self.opening = !shared_mute && self.ramptime_in_chunks > 0;
             }
+            // A settled mute is exact zero. Its finite ramp start must also
+            // respect a quieter destination selected while muted.
+            self.ramp_start = if self.mute && self.ramp_step == 0 {
+                self.current_volume.min(target_volume as PrcFmt)
+            } else {
+                self.current_volume
+            };
+            self.ramp_end = if shared_mute {
+                self.ramp_start.min(Self::MUTE_RAMP_DB)
+            } else {
+                target_volume as PrcFmt
+            };
             if self.ramptime_in_chunks > 0 {
                 trace!(
                     "starting ramp: {} -> {}, mute: {}",
-                    self.current_volume, target_volume, shared_mute
+                    self.ramp_start, self.ramp_end, shared_mute
                 );
-                self.ramp_start = self.current_volume;
-                self.ramp_end = if shared_mute {
-                    self.volume_limit.min(-100.0)
-                } else {
-                    target_volume
-                } as PrcFmt;
                 self.ramp_start_step = 1;
                 self.ramp_step = 1;
             } else {
                 trace!(
                     "switch volume without ramp: {} -> {}, mute: {}",
-                    self.current_volume, target_volume, shared_mute
+                    self.ramp_start, self.ramp_end, shared_mute
                 );
-                self.current_volume = if shared_mute {
-                    0.0
-                } else {
-                    target_volume as PrcFmt
-                };
+                self.current_volume = self.ramp_end;
                 self.ramp_step = 0;
             }
             self.target_volume = target_volume;
             self.target_linear_gain = if shared_mute {
                 0.0
             } else {
-                let tempgain: PrcFmt = 10.0;
-                tempgain.powf(target_volume as PrcFmt / 20.0)
+                db_to_linear(self.ramp_end)
             };
             self.mute = shared_mute;
         }
@@ -294,29 +302,34 @@ impl Filter for Volume {
             parameters: conf, ..
         } = conf
         {
-            self.ramptime_in_chunks = (conf.ramp_time()
+            let chunks = (conf.ramp_time()
                 / (1000.0 * self.chunksize as f32 / self.samplerate as f32))
                 .round() as usize;
-            self.fader = conf.fader as usize;
             let limit = conf.limit();
-            if self.ramp_step > self.ramptime_in_chunks {
+            let ceiling = limit as PrcFmt;
+            if self.ramp_step > chunks {
                 // A shorter configured ramp may already have reached its deadline.
                 self.ramp_step = 0;
-                self.current_volume = self.ramp_end;
-            } else if self.mute && self.ramp_step > 0 && limit < self.volume_limit {
-                let ceiling = limit as PrcFmt;
+            } else if self.ramp_step > 0 {
+                // Locate the next sample on the old timeline before resizing the fade.
                 let (next_db, _) = self.ramp_chunk_db();
-                if next_db > ceiling || self.ramp_end > ceiling {
-                    // Cap the remaining fade from its next sample, keeping the end chunk.
+                if chunks != self.ramptime_in_chunks || next_db > ceiling || self.ramp_end > ceiling
+                {
                     self.ramp_start = next_db.min(ceiling);
-                    self.ramp_end = self.ramp_end.min(self.ramp_start);
                     self.ramp_start_step = self.ramp_step;
                 }
             }
-            self.volume_limit = limit;
-            if (self.volume_limit as PrcFmt) < self.current_volume {
-                self.current_volume = self.volume_limit as PrcFmt;
+            if self.ramp_end > ceiling {
+                self.ramp_end = ceiling;
+                if !self.mute {
+                    self.target_linear_gain = db_to_linear(ceiling);
+                }
             }
+            self.current_volume = self.current_volume.min(ceiling);
+            self.target_volume = self.target_volume.min(limit);
+            self.volume_limit = limit;
+            self.ramptime_in_chunks = chunks;
+            self.fader = conf.fader as usize;
         } else {
             // This should never happen unless there is a bug somewhere else
             panic!("Invalid config change!");
@@ -540,6 +553,7 @@ mod tests {
     use crate::PrcFmt;
     use crate::filters::Filter;
     use crate::filters::basicfilters::{Delay, Gain, Volume};
+    use crate::utils::decibels::db_to_linear;
     use crate::{ProcessingParameters, config};
     use std::sync::Arc;
 
@@ -557,63 +571,159 @@ mod tests {
         true
     }
 
-    #[test]
-    fn aux_limit_reload_caps_the_mute_fade_until_its_original_deadline() {
-        let parameters = |limit| config::VolumeParameters {
+    fn aux_parameters(ramp_ms: f32, limit: f32) -> config::VolumeParameters {
+        config::VolumeParameters {
             fader: config::VolumeFader::Aux1,
-            ramp_time: Some(100.0),
+            ramp_time: Some(ramp_ms),
             limit: Some(limit),
-        };
-        let reload_limit = |volume: &mut Volume, limit| {
-            volume.update_parameters(config::Filter::Volume {
-                description: None,
-                parameters: parameters(limit),
-            });
-        };
-        let next_chunk = |volume: &mut Volume| {
-            let mut samples = [1.0; 480]; // 10 ms at 48 kHz
-            volume.process_waveform(&mut samples).unwrap();
-            samples
-        };
+        }
+    }
 
-        for limit in [-40.0, -120.0] {
-            let params = Arc::new(ProcessingParameters::default());
-            let mut volume =
-                Volume::from_config("aux", parameters(0.0), 480, 48_000, params.clone());
+    fn aux_volume(level: f32, ramp_ms: f32, limit: f32) -> (Volume, Arc<ProcessingParameters>) {
+        let params = Arc::new(ProcessingParameters::new(&[level; 5], &[false; 5]));
+        let volume = Volume::from_config(
+            "aux",
+            aux_parameters(ramp_ms, limit),
+            480,
+            48_000,
+            params.clone(),
+        );
+        (volume, params)
+    }
+
+    fn reload_aux(volume: &mut Volume, ramp_ms: f32, limit: f32) {
+        volume.update_parameters(config::Filter::Volume {
+            description: None,
+            parameters: aux_parameters(ramp_ms, limit),
+        });
+    }
+
+    fn next_chunk(volume: &mut Volume) -> [PrcFmt; 480] {
+        let mut samples = [1.0; 480]; // 10 ms at 48 kHz
+        volume.process_waveform(&mut samples).unwrap();
+        samples
+    }
+
+    #[test]
+    fn aux_limit_caps_startup_and_small_reductions() {
+        let (mut volume, _) = aux_volume(0.0, 100.0, -40.0);
+        assert_eq!(next_chunk(&mut volume), [0.01; 480]);
+        let limit = -40.005;
+        reload_aux(&mut volume, 100.0, limit);
+        let ceiling = db_to_linear(limit as PrcFmt);
+        assert_eq!(next_chunk(&mut volume), [ceiling; 480]);
+    }
+
+    #[test]
+    fn aux_limit_caps_an_ordinary_fade_from_the_next_sample() {
+        let (mut volume, params) = aux_volume(0.0, 100.0, 0.0);
+        params.set_target_volume(1, -50.0);
+        next_chunk(&mut volume);
+        assert!(next_chunk(&mut volume)[479] > 0.1);
+        reload_aux(&mut volume, 100.0, -20.0);
+        let mut previous = 0.1;
+        for block in 2..10 {
+            let samples = next_chunk(&mut volume);
+            if block == 2 {
+                assert_eq!(samples[0], previous);
+            }
+            for gain in samples {
+                assert!(gain <= previous);
+                previous = gain;
+            }
+        }
+        let target = db_to_linear(-50.0);
+        assert_eq!(next_chunk(&mut volume), [target; 480]);
+    }
+
+    #[test]
+    fn aux_limit_reload_caps_the_mute_fade_until_its_deadline() {
+        // At 60 ms the original fade has already passed the new -40 dB ceiling.
+        for (elapsed, duration, limit) in [
+            (1, 10, -40.0),
+            (1, 10, -120.0),
+            (6, 20, -40.0),
+            (6, 8, -40.0),
+        ] {
+            let (mut volume, params) = aux_volume(0.0, 100.0, 0.0);
             params.set_mute(1, true);
-            let first = next_chunk(&mut volume);
-            let ceiling = 10.0_f64.powf(limit as f64 / 20.0);
-            assert!(first[first.len() - 1] > ceiling);
+            let mut previous = 1.0;
+            for _ in 0..elapsed {
+                previous = next_chunk(&mut volume)[479];
+            }
 
-            reload_limit(&mut volume, limit);
-            let mut previous = ceiling;
-            for block in 1..10 {
-                if block == 5 {
-                    reload_limit(&mut volume, 0.0); // Relaxing the ceiling must not lift the fade.
+            let ramp_ms = duration as f32 * 10.0;
+            let ceiling = db_to_linear(limit as PrcFmt);
+            reload_aux(&mut volume, ramp_ms, limit);
+            for block in elapsed..duration {
+                if block == elapsed + (duration - elapsed) / 2 {
+                    reload_aux(&mut volume, ramp_ms, 0.0); // Releasing the cap must not lift the fade.
                 }
                 let samples = next_chunk(&mut volume);
-                if block == 1 {
-                    assert!(
-                        (samples[0] - ceiling).abs() <= ceiling * 1e-12,
-                        "first gain after reload: {}, expected {ceiling}",
-                        samples[0]
-                    );
+                if block == elapsed {
+                    if elapsed == 1 {
+                        assert!(previous > ceiling);
+                        assert_eq!(samples[0], ceiling);
+                    } else {
+                        // Allow one original sample step (about 0.021 dB) at the join.
+                        assert!((20.0 * samples[0].log10() + 60.0).abs() < 0.03);
+                    }
                     if limit == -40.0 {
-                        assert!(samples[samples.len() - 1] < samples[0]);
+                        assert!(samples[479] < samples[0]);
                     }
                 }
                 for gain in samples {
-                    assert!(gain > 0.0 && gain <= previous);
+                    assert!(
+                        gain > 0.0 && gain <= previous && gain <= ceiling,
+                        "block {block} of {duration}, limit {limit} dB: {previous} -> {gain}"
+                    );
                     previous = gain;
                 }
             }
             assert_eq!(next_chunk(&mut volume), [0.0; 480]);
 
             params.set_mute(1, false);
-            for _ in 0..10 {
+            for _ in 0..duration {
                 assert!(next_chunk(&mut volume)[0] < 1.0);
             }
             assert_eq!(next_chunk(&mut volume), [1.0; 480]);
+        }
+    }
+
+    #[test]
+    fn aux_mute_and_unmute_respect_quiet_levels() {
+        for (level, mute_ms, destination) in [
+            (-120.0, 100.0, -120.0),
+            (0.0, 100.0, -120.0),
+            (0.0, 0.0, -40.0),
+        ] {
+            let (mut volume, params) = aux_volume(level, mute_ms, 0.0);
+            let mut previous = next_chunk(&mut volume)[479];
+            params.set_mute(1, true);
+            for _ in 0..(mute_ms as usize / 10) {
+                for gain in next_chunk(&mut volume) {
+                    assert!(gain <= previous);
+                    previous = gain;
+                }
+            }
+            assert_eq!(next_chunk(&mut volume), [0.0; 480]);
+            params.set_target_volume(1, destination);
+            assert_eq!(next_chunk(&mut volume), [0.0; 480]);
+            reload_aux(&mut volume, 100.0, 0.0);
+            params.set_mute(1, false);
+            let target = db_to_linear(destination as PrcFmt);
+            previous = 0.0;
+            for block in 0..10 {
+                let samples = next_chunk(&mut volume);
+                if block == 0 && mute_ms == 0.0 {
+                    assert!(samples[0] < target);
+                }
+                for gain in samples {
+                    assert!(gain >= previous && gain <= target);
+                    previous = gain;
+                }
+            }
+            assert_eq!(next_chunk(&mut volume), [target; 480]);
         }
     }
 
