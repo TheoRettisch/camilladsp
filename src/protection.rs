@@ -96,11 +96,11 @@ fn admission(conf: &config::Configuration) -> Res<Parameters> {
         if !native_capture
             || conf.devices.capture_samplerate() != RATE_44100
             || conf.devices.resampler.is_some()
-            || !conf.devices.rate_adjust()
+            || conf.devices.rate_adjust()
             || conf.devices.target_level() != TARGET_44100
         {
             return Err(config::ConfigError::new(
-                "44100 Hz protection requires native four-channel S32_LE hw: capture, rate adjust and a 768-frame target",
+                "44100 Hz protection requires native four-channel S32_LE hw: capture, no rate adjustment or resampling, and a 768-frame target",
             ).into());
         }
     }
