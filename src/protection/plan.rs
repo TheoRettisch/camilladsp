@@ -488,6 +488,9 @@ mod tests {
         let legacy = parity();
         let mut graph = legacy.config().clone();
         graph.devices.samplerate = super::super::RATE_44100;
+        graph.devices.enable_rate_adjust = Some(true);
+        assert!(config::validate_config(graph.clone(), None).is_err());
+        graph.devices.enable_rate_adjust = Some(false);
         let native = config::validate_config(graph.clone(), None).unwrap();
         let export = identity::export(&native).unwrap();
         assert_eq!(export["profile"]["qualification_frames"], 88_200);
