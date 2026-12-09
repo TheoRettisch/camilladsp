@@ -504,12 +504,21 @@ fn open_pcm(
     {
         // Set software parameters
         let hwp = pcmdev.hw_params_current()?;
-        if engine_rate == crate::protection::RATE_44100
-            && (hwp.get_rate()? != samplerate
+        if engine_rate == crate::protection::RATE_44100 {
+            let buffer_frames = if capture {
+                crate::protection::CAPTURE_BUFFER_44100
+            } else {
+                crate::protection::PLAYBACK_BUFFER_44100
+            };
+            if hwp.get_rate()? != samplerate
                 || hwp.get_period_size()? != crate::protection::PERIOD_44100 as Frames
-                || hwp.get_buffer_size()? != crate::protection::BUFFER_44100 as Frames)
-        {
-            return Err(DeviceError::new("44100 Hz protection requires a 128-frame period and 1024-frame buffer at the requested rate").into());
+                || hwp.get_buffer_size()? != buffer_frames as Frames
+            {
+                return Err(DeviceError::new(&format!(
+                    "44100 Hz protection requires {direction} at the requested rate with a 128-frame period and {buffer_frames}-frame buffer"
+                ))
+                .into());
+            }
         }
         let swp = pcmdev.sw_params_current()?;
         buf_manager.apply_start_threshold(&swp)?;

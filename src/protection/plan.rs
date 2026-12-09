@@ -455,7 +455,7 @@ impl Parameters {
         if sample_rate == super::RATE_44100 {
             profile["geometry"] = json!({
                 "sample_rate": sample_rate, "chunk_frames": FRAMES, "playback_channels": CHANNELS,
-                "period_frames": super::PERIOD_44100, "buffer_frames": super::BUFFER_44100,
+                "period_frames": super::PERIOD_44100, "buffer_frames": super::PLAYBACK_BUFFER_44100,
                 "target_level": super::TARGET_44100
             });
         }

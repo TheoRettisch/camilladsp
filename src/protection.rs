@@ -48,7 +48,8 @@ pub const FRAMES: usize = 256;
 pub const SAMPLE_RATE: usize = 48_000;
 pub(crate) const RATE_44100: usize = 44_100;
 pub(crate) const PERIOD_44100: usize = 128;
-pub(crate) const BUFFER_44100: usize = 1024;
+pub(crate) const CAPTURE_BUFFER_44100: usize = 1024;
+pub(crate) const PLAYBACK_BUFFER_44100: usize = 4096;
 const TARGET_44100: usize = 768;
 // Reviewed parity fixture window. Runtime admission uses the compiled Q.
 #[cfg(test)]
