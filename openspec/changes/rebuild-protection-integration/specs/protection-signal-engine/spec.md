@@ -8,7 +8,7 @@ Provide a reusable final-sample protection engine that detects harmful audio wit
 
 ### Requirement: Signal-domain engine is independent of deployment
 
-Protection detection SHALL accept actual sample-domain geometry (rate, frame/block length and available output lanes) and configured detector parameters/targets. It SHALL operate on synthetic or recorded candidate samples without opening audio devices, reading hardware topology, requiring a Watchdog or Controller connection, or depending on a clock-management strategy. No deployment rate whitelist, fixed installation lane count, capture topology, PCM device name/format, rate-adjust setting, or ALSA target, period or buffer size SHALL be a detector prerequisite. Technical numerical, resource and real-time limits SHALL be explicit, justified and validated before processing.
+The engine SHALL operate on synthetic, recorded or live samples using effective rate, block length, lanes and configured detector targets. It SHALL require no device, service, physical topology, deployment rate list, PCM format, clock policy, rate adjustment or ALSA geometry. It SHALL validate explicit numerical, resource and real-time limits before processing.
 
 #### Scenario: Offline detector operation
 - **WHEN** the same configured sample sequence is evaluated without any audio device or external controller
@@ -21,7 +21,7 @@ Protection detection SHALL accept actual sample-domain geometry (rate, frame/blo
 
 ### Requirement: Preserve reviewed detector behavior
 
-The engine SHALL retain all existing configured detector types: peak, nonfinite/numeric and coverage checking, sustained RMS, short and long power, crest/tone, frozen, persistent signed DC, tweeter low-frequency energy and destination-specific excursion. It SHALL preserve threshold comparisons, windows, persistence, deterministic fault precedence, decisive frame/polarity and policy/destination/lane attribution, including independent destinations sharing a lane, at equivalent geometry and context. Numeric precision, subnormal handling, error bounds and model validation SHALL protect the same safety properties as the reference implementation. A changed algorithm or threshold SHALL be a separately reviewed, versioned decision, not an incidental integration change.
+The engine SHALL preserve peak, finite and numeric coverage, sustained RMS, short and long power, crest/tone, frozen, signed DC, tweeter LF and destination-specific excursion behavior. At equivalent inputs it SHALL retain thresholds, windows, persistence, deterministic precedence, decisive frame, polarity and policy, destination and lane attribution. Changing an algorithm or threshold SHALL require separate review and versioning.
 
 #### Scenario: Equivalent candidate replay
 - **WHEN** reference and rebuilt engines receive equivalent initial histories, plan, geometry, observation context and complete samples
@@ -31,9 +31,17 @@ The engine SHALL retain all existing configured detector types: peak, nonfinite/
 - **WHEN** several configured destinations share a lane and only one destination exceeds its own limit
 - **THEN** the engine evaluates each destination's policy and attributes the resulting fault to the correct destination and policy
 
+### Requirement: Numerical and excursion integrity
+
+Model validation, precision, subnormal handling and error bounds SHALL preserve reference safety properties. The engine SHALL assess both continuous candidates and the transition from actual forwarded history, including after containment. Either predicted displacement reaching the limit with its margin SHALL trip on the first violating frame.
+
+#### Scenario: Forwarding resumes from a different history
+- **WHEN** a candidate is safe on the continuous trajectory but violates the bound from previously forwarded zeros
+- **THEN** the engine reports the affected destination and first crossing before any of the candidate is forwarded
+
 ### Requirement: Effective timing and target coverage are derived
 
-Audio-time policy windows, smoothing, filter coefficients, block/frame counts and model validation SHALL use the actual processing rate and block geometry. A time-defined policy SHALL preserve its configured time meaning within its declared whole-block/sample rounding. Block-defined policies SHALL have their actual effective duration reported; they SHALL NOT be silently reinterpreted or rescaled when geometry changes. The system SHALL require complete candidate coverage for the configured output geometry, including numeric checks on untargeted lanes, and reject unknown, ambiguous or infeasible detector targets. Inventory/storage limits SHALL derive from declared technical capacity rather than a physical installation's assumed speaker count.
+Policy windows, smoothing, coefficients and model validation SHALL use the actual rate and block length. Time-defined windows SHALL preserve duration within declared rounding. Configured block counts SHALL retain their counts and report the effective time. Capacity SHALL follow documented technical limits. The engine SHALL reject unknown, ambiguous or infeasible targets and check every lane for shape and numerical validity, including untargeted lanes.
 
 #### Scenario: Time-defined hold at a new rate
 - **WHEN** a supported rate and block size change
@@ -43,9 +51,21 @@ Audio-time policy windows, smoothing, filter coefficients, block/frame counts an
 - **WHEN** a configured lane is absent, a required sample is invalid or a chunk does not provide its declared complete geometry
 - **THEN** the engine reports invalid coverage or the appropriate fault and cannot issue healthy current evidence for that chunk
 
+### Requirement: Tweeter LF readiness includes verified filter settling
+
+The engine SHALL validate a conservative settling allowance for the actual cascade, corner, precision, rate and block length or reject the combination. It SHALL export that allowance separately from configured counts. After baseline, the required LF window SHALL cover at least the settling blocks plus integration blocks plus persistence blocks minus one. Detection and vetoes SHALL operate during settling.
+
+#### Scenario: Short blocks at a high rate
+- **WHEN** the inherited eight-block allowance could admit a sustained LF overload before the filter reveals it
+- **THEN** the plan is rejected or uses a verified longer allowance and the overload blocks readiness before opening
+
+#### Scenario: Interrupted filter history
+- **WHEN** a discontinuity invalidates the LF filter state
+- **THEN** the filter and integration history restart and the complete settling and observation requirement applies again
+
 ### Requirement: Persistent faults and correct history lifetime
 
-A detected fault SHALL remain observable until an explicit accepted exact-state reset, preserving its origin identity, destination, policy, polarity where applicable, frame and generation across compatible graph changes and missed readers. Local sample history SHALL be preserved where mathematically compatible, and invalidated or replaced only where its continuity or interpretation is no longer valid. Missing status consumers, a graph edit, mute, pause or playback discontinuity SHALL NOT silently clear a trip or imply physical cooling. Incompatible history changes SHALL require explicit state retirement under external inhibition before a new state can be relied upon. Reset SHALL clear only the agreed detector state, establish a new evidence floor and permit a same-boundary new hazard to latch immediately.
+A fault SHALL persist across compatible edits and skipped readers until exact reset, retaining origin, generation, destination, policy, polarity and decisive frame as applicable. Preserve mathematically compatible history. Incompatible state SHALL require explicit retirement under inhibition. A pause, discontinuity, mute or absent reader SHALL NOT clear a trip or imply cooling. Reset SHALL affect only agreed state, advance the evidence floor and permit immediate retrip.
 
 #### Scenario: Graph reload after a fault
 - **WHEN** a compatible graph edit or backend restart occurs after a latched detector fault
@@ -55,12 +75,17 @@ A detected fault SHALL remain observable until an explicit accepted exact-state 
 - **WHEN** the stream pauses, is muted or its candidate is unobservable
 - **THEN** continuity-dependent windows are invalidated as appropriate and retained thermal history is not reduced by invented or unobservable samples
 
+#### Scenario: Excursion history loses continuity
+- **WHEN** the playback boundary reports a gap in the modeled sequence
+- **THEN** the engine retires the affected trajectories and requires a new baseline, full validated settling interval and first-forwarding assessment before relying on them again
+- **AND** compatible thermal history and the original fault survive
+
 ### Requirement: Local detector observation is distinct from system qualification
 
-The engine SHALL expose the continuous observable candidate evidence and detector-imposed prerequisites necessary for an independent release decision: baseline, current observation generation and healthy frame interval, derived required frame count, current veto and durable invalidation/veto history. It SHALL preserve the existing short-power accelerated observation behavior and strict veto, DC and LF vetoes and other detector-derived window semantics under explicit observation context, without implementing system-level startup or release policy. The long-power time constant SHALL NOT become a system startup timer. Main-muted or opening-ramp samples SHALL NOT constitute evidence of hidden-hazard clearance; observation SHALL use the state actually applied to the candidate.
+The engine SHALL expose a zero-credit baseline, context, attempt and observation generation, continuous healthy interval, required frames, current veto and durable interruption history. Only observable candidates under the actual applied Main state SHALL earn credit. Main mute, opening ramps and forwarded hold zeros SHALL NOT conceal a hazard or supply qualification. Readiness SHALL grant no system authority.
 
-#### Scenario: Transient veto between status reads
-- **WHEN** an observable candidate exceeds the configured pre-release detector veto and later returns below it before the next status read
+#### Scenario: Transient veto between observations
+- **WHEN** an observable candidate exceeds a pre-release veto and returns below it before the next consumer observation
 - **THEN** the continuous evidence interval is restarted and the durable generation or equivalent evidence reveals the lost continuity to the external owner
 
 #### Scenario: Healthy observations while held
@@ -70,3 +95,11 @@ The engine SHALL expose the continuous observable candidate evidence and detecto
 #### Scenario: Detector-ready does not authorize activation
 - **WHEN** the local detector window becomes complete
 - **THEN** readiness is reported as a local fact and no external hold, amplifier permission or controller content grant is automatically released
+
+### Requirement: Pre-release assessment retains all vetoes
+
+Throughout pre-release observation, including the decisive opening candidate, the engine SHALL apply accelerated short-power charging, its strict raw-power veto, the twice-normal-tau observation term, signed DC and LF vetoes. Long power SHALL remain unaccelerated and SHALL NOT add a startup timer. Normal-context observations SHALL NOT satisfy pre-release evidence.
+
+#### Scenario: Marginal sustained overload
+- **WHEN** candidate mean-square power stays just above the short limit but the smoothed value has not reached its trip threshold
+- **THEN** the veto blocks readiness, and clearance requires the full uninterrupted pre-release interval

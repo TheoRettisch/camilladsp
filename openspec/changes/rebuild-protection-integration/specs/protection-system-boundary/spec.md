@@ -8,7 +8,7 @@ Define a narrow, versioned protection evidence and control boundary with indepen
 
 ### Requirement: External owners retain exclusive system responsibilities
 
-CamillaDSP SHALL own sample detection, immediate containment, local detector state and factual stream/guard evidence only, together with its ordinary DSP/backend operation. CamillaWatchdog SHALL own independent binding approval, freshness/deadline policy, startup/recovery qualification, reset authorization, hardware and thermal supervision, amplifier inhibition and release. CarmillaController SHALL own serialized managed rate/graph/clock transitions and content/session admission, with disruptive transitions behind confirmed independent inhibition; a Controller request SHALL NOT constitute Watchdog approval. Buildroot and the deployment/ingress owners SHALL configure and package the approved devices, clocks, geometry and immutable assets; CarControl SHALL retain desired volume/mute and its own recovery permissions.
+CamillaDSP SHALL detect and contain hazards and report local facts. Watchdog SHALL own binding approval, deadlines, qualification, reset authorization, hardware, thermal checks, inhibition and release. Controller SHALL own serialized managed transitions under confirmed inhibition and content admission. Buildroot and ingress owners SHALL supply approved assets, devices and clocks. CarControl SHALL retain user intent and recovery permissions.
 
 #### Scenario: Hardware or clock migration
 - **WHEN** an externally reviewed deployment changes its supported clock/PCM geometry while preserving valid detector configuration
@@ -20,7 +20,7 @@ CamillaDSP SHALL own sample detection, immediate containment, local detector sta
 
 ### Requirement: Truthful versioned evidence and exported identity
 
-The rebuilt DSP SHALL expose a versioned, non-consuming, bounded status and an offline export using the same canonical prepared graph and actual effective detector plan. Status SHALL distinguish local observations from external authorization and identify its protocol, build, process, graph, protection plan, actual processing dimensions, relevant backend capability, actual standard/threaded ALSA implementation and build variant where selected, and actual negotiated transport where available. Offline export SHALL distinguish declared/requested configuration from negotiated runtime facts and SHALL NOT fabricate a live device observation. Semantic hashes SHALL identify normalized effective data and actual prepared FIR inputs; executable/artifact provenance SHALL be independently verifiable. Coherent source times, processing and playback counters, epochs and frame floors, trip origin, coverage/observation generations, forwarded telemetry, activity and conversion validity SHALL remain available to the parent; unknown/incomplete/invalid evidence SHALL not be labeled healthy.
+The DSP SHALL expose bounded, non-consuming status and versioned offline export from the same canonical installed or prepared graph, detector plan, resolved geometry, algorithm versions and FIR inputs. Separate executable provenance and declared configuration from process, mode, actual geometry, backend build, negotiated transport and evidence capability. Unknown or invalid evidence SHALL NOT imply health or approval.
 
 #### Scenario: Export and corresponding installed graph
 - **WHEN** a graph and its assets are prepared offline and installed unchanged
@@ -30,9 +30,57 @@ The rebuilt DSP SHALL expose a versioned, non-consuming, bounded status and an o
 - **WHEN** progress is stale, a generation retires, the selected backend lacks consumed-frame evidence or a live graph differs from the offline entry
 - **THEN** the facts expose that distinction and do not assert deployment approval or produce replacement healthy evidence
 
+### Requirement: Managed protocol 3 has one live authority
+
+One authenticated local protocol 3 session SHALL carry pushed evidence, managed controls and correlated results between DSP and native Watchdog. It SHALL bind versions, process lifetimes, boot, monotonic clock domain, profile, stream and generations. Register before baseline and reconcile restrictive state before admission. Production Watchdog SHALL NOT request protection snapshots or use a polling fallback in any state.
+
+#### Scenario: Trip during subscription or reconnect
+- **WHEN** a trip precedes or overlaps the initial baseline, including after a missed wake
+- **THEN** the new session reconciles the latched origin under inhibition and receives no inherited release credit
+
+#### Scenario: Managed owner lost
+- **WHEN** the session closes, a peer changes identity or a required channel becomes unusable
+- **THEN** managed forwarding and release authority are withdrawn, with fresh inhibited binding required before reopening
+- **AND** a responsive WebSocket, second owner or stored snapshot cannot replace the session
+
+### Requirement: Evidence preserves order and interruptions
+
+The DSP SHALL push original intervals, epochs, floors, counters, coverage, observation, applied Main, conversion, forwarded telemetry, occupancy, activity and restrictive generations. Only uninterrupted positive progress with provable coverage may coalesce. A missing predecessor, unresolved restriction, overflow or lost outcome SHALL invalidate authority. Reader backpressure SHALL NOT block audio.
+
+#### Scenario: Newer positive overtakes a restriction
+- **WHEN** routine progress arrives ahead of an intervening veto, mute edge, invalidation or terminal result on another lane
+- **THEN** the consumer cannot admit the positive across the missing history, and retains the original interruption even after health returns
+
+#### Scenario: Planned stream retirement
+- **WHEN** a managed profile changes under an independent hold
+- **THEN** eligible old trips and outstanding outcomes are reconciled through the outgoing terminal watermark before rebind
+- **AND** returning to the same nominal rate cannot revive an earlier attempt
+
+### Requirement: Direct emergency indication and independent expiry
+
+Every emergency origin SHALL have a durable restrictive record, a direct bounded nonblocking indication independent of routine publication and independent protection already in force before detection. Native Watchdog SHALL inhibit on indication, ambiguous restriction or expiry without waiting for attribution or Python. Eligible trip origin SHALL survive malformed companion data and reading or draining an indication.
+
+#### Scenario: Direct indication lost and publisher stopped
+- **WHEN** an emergency wake is suppressed and the routine publisher stalls
+- **THEN** the previously armed independent cutoff forces inhibition within the applicable budgets, and the original trip remains available for reconciliation
+- **AND** no scheduled emergency scan, successful delivery or subsequent action by the failed owner is needed
+
+#### Scenario: A different owner continues
+- **WHEN** one guard, conversion or relevant backend owner stalls while others advance
+- **THEN** only that owner's contiguous genuinely completed safe work could have extended its emergency deadline before expiry
+- **AND** an emergency origin without a qualified work boundary or independent event-specific protection prevents admission
+
+### Requirement: Progress deadlines remain independent
+
+Watchdog SHALL expire guarded processing and hardware consumption independently at 30 ms from each original conservative lower bound. Keep conversion, required telemetry and short emergency deadlines separate. Hardware consumption time SHALL NOT serve as the emergency completion clock. Equality expires the prior authority before any successor. No observation, read or receipt SHALL restamp another source.
+
+#### Scenario: Timely receipt with stale consumption
+- **WHEN** a new publication arrives exactly at the prior consumption deadline while processing and conversion remain current
+- **THEN** the attempt expires first and a later counter cannot bridge the gap
+
 ### Requirement: Exact local controls do not authorize system recovery
 
-The versioned control boundary SHALL distinguish queued from applied operations and expose durable correlated owner receipts. Managed digital hold changes, observation-context changes and reset SHALL be scoped to the current process/stream/reset/observation and expected fault/control revision, reject missing or stale state, and resolve concurrently detected hazards before any opening application. The DSP SHALL implement a caller-supplied bounded validity deadline for a pending candidate-dependent command rather than its own fixed parent activation deadline. No DSP command SHALL release hardware, modify user mute/volume, clear the Watchdog latch or attest physical cooldown. The Watchdog SHALL authorize reset and opening only after its independent checks and SHALL own the full external qualification and timing rule. Local commands are not an authentication mechanism; the matched deployment SHALL restrict control access and prevent competing owners.
+Only Watchdog SHALL authorize managed HOLD, OBSERVE, OPEN and RESET after its independent checks. Require current session, stream, reset, hold, attempt, fault, control and observation revisions. Distinguish queued from applied or rejected by durable correlated receipts. Enforce caller-supplied absolute validity at application, with current hazards first. No command SHALL release hardware, change user controls, clear Watchdog’s latch or attest cooldown.
 
 #### Scenario: Reset races a newer trip
 - **WHEN** a stale reset addressed to an earlier trip arrives or current assessment immediately discovers another hazard
@@ -42,21 +90,44 @@ The versioned control boundary SHALL distinguish queued from applied operations 
 - **WHEN** a matching open waits for a candidate that never arrives before the caller-supplied validity deadline, including while capture is idle or output is blocked
 - **THEN** the operation resolves without opening, fabricated progress or a delayed application after expiry
 
+#### Scenario: Closure during a pending opening
+- **WHEN** a restrictive fence arrives while OPEN awaits a candidate
+- **THEN** closure takes priority, the pending operation receives a terminal rejection and later progress cannot apply it
+
+#### Scenario: Terminal outcome delayed by retirement
+- **WHEN** an exact receipt arrives after only the backend has retired
+- **THEN** an already applied closure, observation setup or reset may settle the original request within its original deadline after the assertion barrier, without conferring new-epoch credit
+- **AND** an old OPEN never receives this exception
+
 ### Requirement: Versioned migration fails closed
 
-The rebuilt protection interface SHALL have a new incompatible protection protocol version with explicit semantics and paired consumer migration, carried through the native CamillaDSP 5 typed tagged WebSocket API. Ordinary configuration validation and commands SHALL follow the pinned upstream v5 schema, including standard command/reply envelopes, rather than maintain a shadow legacy API for this migration. Legacy protocol-2 activation commands or legacy profile/status assumptions SHALL NOT be silently accepted as new commands or valid new evidence. The prior deployment shall remain reproducible from its pinned artifacts. Watchdog and Controller contracts affected by optional protection, local observation counters, digital hold, backend identity and actual geometry SHALL be reconciled in companion changes before a matched image is eligible. Affected ordinary DSP clients, including CarControl, and packaged graphs/client dependencies SHALL also be migrated and verified against v5 while preserving their respective authority and intended audio behavior. Unknown protocol, missing required coverage, inconsistent ownership or incompatible profile/geometry SHALL prevent watchdog release and controller content grant.
+The pinned v5 schema and tagged WebSocket API SHALL serve ordinary operations and the read-only protocol 3 protection snapshot. No managed mutations, fallback authority or legacy protocol-2 interpretation are permitted there. The matched deployment SHALL migrate graphs, dependencies, ordinary and raw clients and reject incompatible versions, ownership, capabilities, profiles or geometry before release or grant.
 
 #### Scenario: Mixed software versions
 - **WHEN** the new DSP is paired with a legacy Watchdog or the new Watchdog sees a legacy or mismatched candidate outside an explicitly selected compatible rollback bundle
 - **THEN** no release or content authorization is attributed to the incompatible contract
 
-#### Scenario: Native v5 client command
-- **WHEN** an updated consumer queries ordinary DSP configuration, status or volume and protection evidence on the rebuilt DSP
-- **THEN** the commands and replies follow the native v5 tagged schema, with protection evidence explicitly versioned and no interpretation of a legacy payload as new authorization
+#### Scenario: Native v5 consumer read
+- **WHEN** a consumer queries ordinary configuration, volume or a protection snapshot
+- **THEN** native v5 tagged commands and replies remain available with explicitly versioned protection data and no managed approval or mutation authority
+
+### Requirement: Paired admission preserves revocation through playback
+
+Before migration the companion owners SHALL demonstrate continuous revocation of dependent demand, openings and PCM with protection at least equivalent to the Controller’s existing 25 ms local acquisition rule. Keep every earlier producer limit. A pending demand SHALL require neither a grant nor released hardware. The gate SHALL withdraw affected authority on interruption, even without a new grant decision.
+
+#### Scenario: Pending admission without a grant
+- **WHEN** release and sense settlement take longer than one acquisition interval
+- **THEN** only current, independently revocable controls and real demand receipts can maintain demand
+- **AND** loss or expiry cancels it without waiting for a grant, challenge or polling cycle
+
+#### Scenario: Conditional music opening
+- **WHEN** Controller Python has preauthorized one opening and current release, settlement, demand and binding agree
+- **THEN** the native gate can commit that exact operation once only with strictly more than 10 ms of applicable headroom
+- **AND** the renderer enforces the immutable opening deadline through first handoff and checks current overlapping authority at every PCM handoff
 
 ### Requirement: Qualification and deployment evidence are candidate-specific
 
-The rebuild SHALL retain the reference detector evidence for comparison, but SHALL NOT inherit physical qualification solely from algorithm or config parity. Software acceptance SHALL demonstrate device-free detector parity, supported variable geometry, optional protection and ordinary pinned-v5 DSP regressions, exact controls, coverage, bounded status and independent hardware playback progress for both standard and threaded ALSA. Matched deployment evidence SHALL identify the actual ALSA implementation/build and its reviewed transport; software or target results for one implementation SHALL NOT qualify the other. The matched candidate SHALL require independent Watchdog and Controller software acceptance and the applicable target timing, fault containment, hardware inhibition, reset, startup and rate-transition qualification at approved configurations before a deployment decision. Historical H4/M2, managed clock and six-rate milestones SHALL retain their own scope and approval gates. No new fixed hardware dimensions SHALL be encoded in the generic detector to satisfy a qualification test.
+Software acceptance SHALL cover device-free detector parity, variable geometry, ordinary v5, optional protection, controls and independent evidence on both ALSA builds. Each deployed backend and transport SHALL require its own matched consumer, timing, containment, inhibition, reset, startup and transition evidence. Preserve H4/M2, managed-clock and six-rate scope separately. Retain the prior reproducible bundle independently of detector and integration sources.
 
 #### Scenario: Unit and replay suites pass without target evidence
 - **WHEN** software verification passes but the paired image or reproduced physical timing/kill-chain evidence is absent
