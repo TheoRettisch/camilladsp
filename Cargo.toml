@@ -23,6 +23,8 @@ secure-websocket = ["websocket", "native-tls", "tungstenite/native-tls"]
 debug = []
 # Bounded non-authorizing instrumentation; never enables activation.
 protection-test-capture = []
+# Read-only history for the two prepared P0 graphs. Bench builds only.
+p0-applied-gains = []
 
 [lib]
 name = "camillalib"

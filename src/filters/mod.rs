@@ -37,6 +37,11 @@ use crate::Res;
 use crate::utils::wavtools::find_data_in_wav;
 
 pub trait Filter {
+    #[cfg(feature = "p0-applied-gains")]
+    fn take_p0_gain(&mut self) -> Option<crate::protection::p0::Gain> {
+        None
+    }
+
     // Filter a Vec
     fn process_waveform(&mut self, waveform: &mut [PrcFmt]) -> Res<()>;
 

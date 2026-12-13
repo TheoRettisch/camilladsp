@@ -334,6 +334,8 @@ impl ProcessingParameters {
     }
 
     pub fn set_target_volume(&self, fader: usize, target: f32) {
+        #[cfg(feature = "p0-applied-gains")]
+        let _edit = self.protection.gains.edit();
         self.target_volume[fader].store(target.to_bits(), Ordering::Relaxed)
     }
 
@@ -350,10 +352,14 @@ impl ProcessingParameters {
     }
 
     pub fn set_mute(&self, fader: usize, mute: bool) {
+        #[cfg(feature = "p0-applied-gains")]
+        let _edit = self.protection.gains.edit();
         self.mute[fader].store(mute, Ordering::Relaxed)
     }
 
     pub fn toggle_mute(&self, fader: usize) -> bool {
+        #[cfg(feature = "p0-applied-gains")]
+        let _edit = self.protection.gains.edit();
         self.mute[fader].fetch_xor(true, Ordering::Relaxed)
     }
 

@@ -52,6 +52,10 @@ pub struct AppliedVolume {
 }
 
 pub struct Volume {
+    #[cfg(feature = "p0-applied-gains")]
+    gain: Option<crate::protection::p0::Gain>,
+    #[cfg(feature = "p0-applied-gains")]
+    requested: f32,
     pub name: String,
     ramptime_in_chunks: usize,
     current_volume: PrcFmt,
@@ -97,6 +101,10 @@ impl Volume {
         };
         Self {
             name,
+            #[cfg(feature = "p0-applied-gains")]
+            gain: None,
+            #[cfg(feature = "p0-applied-gains")]
+            requested: target_volume,
             ramptime_in_chunks,
             current_volume,
             ramp_start: current_volume,
@@ -158,12 +166,36 @@ impl Volume {
             .collect()
     }
 
+    #[cfg(feature = "p0-applied-gains")]
+    fn observe_gain(&mut self, ramp: Option<&[PrcFmt]>) {
+        let (first, last) = match ramp {
+            Some(steps) if steps.len() == crate::protection::FRAMES => {
+                (steps[0], steps[steps.len() - 1])
+            }
+            Some(_) => return,
+            None => (self.target_linear_gain, self.target_linear_gain),
+        };
+        self.gain = Some(crate::protection::p0::Gain {
+            fader: self.fader,
+            requested: self.requested,
+            muted: self.mute,
+            first,
+            last,
+            flat: ramp.is_none(),
+        });
+    }
+
     fn prepare_processing(&mut self) {
         if self.ramp_step == 0 {
             self.current_volume = self.ramp_end;
         }
         let shared_vol = self.processing_params.target_volume(self.fader);
         let shared_mute = self.processing_params.is_mute(self.fader);
+        #[cfg(feature = "p0-applied-gains")]
+        {
+            self.requested = shared_vol;
+            self.gain = None;
+        }
 
         // are we above the set limit?
         let target_volume = shared_vol.min(self.volume_limit);
@@ -228,6 +260,8 @@ impl Volume {
 
         // Not in a ramp
         if self.ramp_step == 0 {
+            #[cfg(feature = "p0-applied-gains")]
+            self.observe_gain(None);
             xtrace!("Vol: applying linear gain {}", self.target_linear_gain);
             for waveform in chunk.waveforms.iter_mut() {
                 for item in waveform.iter_mut() {
@@ -239,6 +273,8 @@ impl Volume {
         else if self.ramp_step <= self.ramptime_in_chunks {
             trace!("Vol: ramp step {}", self.ramp_step);
             let ramp = self.make_ramp();
+            #[cfg(feature = "p0-applied-gains")]
+            self.observe_gain(Some(&ramp));
             self.ramp_step += 1;
             if self.ramp_step > self.ramptime_in_chunks {
                 // Last step of ramp
@@ -263,6 +299,11 @@ impl Volume {
 }
 
 impl Filter for Volume {
+    #[cfg(feature = "p0-applied-gains")]
+    fn take_p0_gain(&mut self) -> Option<crate::protection::p0::Gain> {
+        self.gain.take()
+    }
+
     fn name(&self) -> &str {
         &self.name
     }
@@ -272,6 +313,8 @@ impl Filter for Volume {
 
         // Not in a ramp
         if self.ramp_step == 0 {
+            #[cfg(feature = "p0-applied-gains")]
+            self.observe_gain(None);
             for item in waveform.iter_mut() {
                 *item *= self.target_linear_gain;
             }
@@ -280,6 +323,8 @@ impl Filter for Volume {
         else if self.ramp_step <= self.ramptime_in_chunks {
             trace!("ramp step {}", self.ramp_step);
             let ramp = self.make_ramp();
+            #[cfg(feature = "p0-applied-gains")]
+            self.observe_gain(Some(&ramp));
             self.ramp_step += 1;
             if self.ramp_step > self.ramptime_in_chunks {
                 // Last step of ramp

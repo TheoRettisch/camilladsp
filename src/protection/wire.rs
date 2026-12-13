@@ -247,6 +247,28 @@ impl Shared {
         if let Some(reply) = super::capture::reply(self, text, &key) {
             return Some(reply);
         }
+        #[cfg(feature = "p0-applied-gains")]
+        if key == "GetP0AppliedGains" {
+            #[derive(Deserialize)]
+            enum Query {
+                GetP0AppliedGains(u64),
+            }
+            if text.len() > 128
+                || unsafe { nix::libc::sched_getscheduler(0) } != nix::libc::SCHED_OTHER
+            {
+                return Some(error(&key, "unavailable"));
+            }
+            let Ok(Query::GetP0AppliedGains(after)) = serde_json::from_str(text) else {
+                return Some(error(&key, "invalid"));
+            };
+            let reply = self
+                .status_value()
+                .and_then(|status| self.gains.read(after, &status));
+            return Some(match reply {
+                Ok(value) => json!({key: {"result":"Ok","value":value}}).to_string(),
+                Err(code) => error(&key, code),
+            });
+        }
         if ![
             "GetProtectionStatus",
             "SetProtectionContext",

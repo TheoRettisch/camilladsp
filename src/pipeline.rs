@@ -328,6 +328,34 @@ impl Pipeline {
         }
     }
 
+    #[cfg(feature = "p0-applied-gains")]
+    fn completed_gains(&mut self, revision: Option<u64>) -> Option<crate::protection::p0::Block> {
+        // The two pinned serial music lanes precede the mixer. Do not
+        // infer per-instance application from a shared fader's last value.
+        let main = self.volume.take_p0_gain()?;
+        let mut gains = [main; 5];
+        for lane in 0..2 {
+            let PipelineStep::FilterStep(group) = self.steps.get_mut(lane)? else {
+                return None;
+            };
+            if group.channel != lane || group.filters.len() != 2 {
+                return None;
+            }
+            for (i, name) in ["music_gain", "music_duck"].into_iter().enumerate() {
+                let filter = &mut group.filters[i];
+                let gain = filter.take_p0_gain()?;
+                if filter.name() != name || gain.fader != i + 2 {
+                    return None;
+                }
+                gains[1 + 2 * i + lane] = gain;
+            }
+        }
+        Some(crate::protection::p0::Block {
+            revision: revision?,
+            gains,
+        })
+    }
+
     /// Process an AudioChunk by calling either a MixerStep or a FilterStep
     pub fn process_chunk(&mut self, chunk: AudioChunk) -> AudioChunk {
         self.process_chunk_with_final_step(chunk, |_| {})
@@ -339,6 +367,19 @@ impl Pipeline {
         final_step: impl FnOnce(&mut AudioChunk),
     ) -> AudioChunk {
         let start = Instant::now();
+        #[cfg(feature = "p0-applied-gains")]
+        let revision = self
+            .processing_params
+            .protection
+            .gains
+            .revision()
+            .filter(|_| {
+                chunk.channels == 4
+                    && chunk.waveforms.len() == 4
+                    && chunk.frames == crate::protection::FRAMES
+                    && chunk.valid_frames == chunk.frames
+                    && chunk.waveforms.iter().all(|w| w.len() == chunk.frames)
+            });
         let main_volume = self.volume.process_chunk(&mut chunk);
         for mut step in &mut self.steps {
             match &mut step {
@@ -359,6 +400,10 @@ impl Pipeline {
         // Mixers may replace AudioChunk. Attach main-volume provenance only
         // after the graph so a replacement cannot lose or forge observation.
         chunk.main_volume = Some(main_volume);
+        #[cfg(feature = "p0-applied-gains")]
+        {
+            chunk.p0_gains = self.completed_gains(revision);
+        }
         final_step(&mut chunk);
         let secs_elapsed = start.elapsed().as_secs_f32();
         let load = 100.0 * secs_elapsed / self.secs_per_chunk;

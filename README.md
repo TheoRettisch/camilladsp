@@ -2438,6 +2438,24 @@ The [split fixture](testdata/protection-split.yml) assigns independent lanes.
 `--export-protection-profile` emits the schema-2 graph, resolved policies,
 qualification frame count and digests used by the protocol-2 status consumer.
 
+Bench builds can select `p0-applied-gains` separately from test capture.
+This adds a read-only `{"GetP0AppliedGains":0}` request on a SCHED_OTHER
+connection. Supply the last sequence consumed by this reader, starting at
+zero for a fresh finite DSP. A successful response contains the protocol-2
+status snapshot, PID, exclusive frame ends, edit revisions, per-lane gains
+and the last sequence (`through`). An unchanged cursor earns no fresh time.
+Each reader must check the independent process, clock, protection context,
+prepared graph and source times and consume every intervening record.
+A missing or invalid block, overrun or changing snapshot cannot prove gain.
+
+The fixed history holds 32 completed blocks. It covers the four Main
+input lanes and the two serial music_gain and music_duck instances per
+Music pair. A block with any ramp remains unsettled through its final sample.
+Mute and fader writes count even if reversed between reads. The feature
+does not alter `GetProtectionStatus`, control, activation or ordinary builds.
+This is off-target evidence only. Live observer overhead, startup timing
+and both independent checkout readers still need verification.
+
 Direct ALSA playback treats XRUN and suspension observed through either PCM
 state or `EPIPE`/`ESTRPIPE` from wait, write or availability reads as a discarded
 chunk. It retains accepted-prefix accounting, retires the backend, then drops

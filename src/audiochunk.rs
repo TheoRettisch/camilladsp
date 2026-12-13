@@ -21,6 +21,8 @@ use crate::utils::decibels::linear_to_db;
 
 /// Main container of audio data
 pub struct AudioChunk {
+    #[cfg(feature = "p0-applied-gains")]
+    pub(crate) p0_gains: Option<crate::protection::p0::Block>,
     pub(crate) protection: Option<crate::protection::Stamp>,
     pub(crate) main_volume: Option<crate::filters::basicfilters::AppliedVolume>,
     pub frames: usize,
@@ -79,6 +81,8 @@ impl AudioChunk {
         AudioChunk {
             protection: None,
             main_volume: None,
+            #[cfg(feature = "p0-applied-gains")]
+            p0_gains: None,
             frames,
             channels,
             maxval,
@@ -99,6 +103,8 @@ impl AudioChunk {
         AudioChunk {
             protection: None,
             main_volume: None,
+            #[cfg(feature = "p0-applied-gains")]
+            p0_gains: None,
             frames,
             channels,
             maxval,

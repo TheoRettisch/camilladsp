@@ -21,6 +21,8 @@ pub mod identity;
 #[cfg(test)]
 mod lifecycle_tests;
 mod lifted;
+#[cfg(feature = "p0-applied-gains")]
+pub mod p0;
 pub mod playback;
 mod policy;
 mod record;
@@ -234,6 +236,8 @@ pub struct Shared {
     conversion_count: AtomicU64,
     #[cfg(any(test, feature = "protection-test-capture"))]
     pub(crate) capture: capture::Capture,
+    #[cfg(feature = "p0-applied-gains")]
+    pub(crate) gains: p0::History,
     backend_wakeup: crossbeam_channel::Sender<()>,
     backend_wakeup_rx: crossbeam_channel::Receiver<()>,
     pipeline_wakeup: crossbeam_channel::Sender<()>,
@@ -256,6 +260,8 @@ impl Default for Shared {
             conversion_count: AtomicU64::new(0),
             #[cfg(any(test, feature = "protection-test-capture"))]
             capture: capture::Capture::default(),
+            #[cfg(feature = "p0-applied-gains")]
+            gains: p0::History::default(),
             backend_wakeup,
             backend_wakeup_rx,
             pipeline_wakeup,
@@ -635,6 +641,12 @@ impl Guard {
                 source_end_ns: end,
                 rms_power: forwarded.rms_power,
             });
+            #[cfg(feature = "p0-applied-gains")]
+            self.shared.gains.publish(
+                chunk.protection.as_ref().unwrap(),
+                self.control.snapshot().revision,
+                chunk.p0_gains.take(),
+            );
         }
     }
 
