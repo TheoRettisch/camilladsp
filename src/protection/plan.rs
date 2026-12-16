@@ -4,63 +4,15 @@ use super::{
     policy::{Policy, PowerStep},
 };
 use crate::Res;
-use serde::{
-    Deserialize, Deserializer, Serialize,
-    de::{Error, MapAccess, Visitor},
-};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fmt,
-    marker::PhantomData,
-};
-
-fn invalid(message: &str) -> Box<dyn std::error::Error> {
-    message.into()
-}
-
-// Serde's ordinary BTreeMap deserializer silently overwrites duplicate keys.
-fn unique<'de, D, V>(deserializer: D) -> Result<BTreeMap<String, V>, D::Error>
-where
-    D: Deserializer<'de>,
-    V: Deserialize<'de>,
-{
-    struct Unique<V>(PhantomData<V>);
-    impl<'de, V: Deserialize<'de>> Visitor<'de> for Unique<V> {
-        type Value = BTreeMap<String, V>;
-        fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-            f.write_str("a mapping with unique protection IDs")
-        }
-        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-            let mut entries = BTreeMap::new();
-            while let Some(key) = map.next_key::<String>()? {
-                if !Id::valid(&key)
-                    || entries.contains_key(&key)
-                    || entries.len() == MAX_DESTINATIONS * 9
-                {
-                    return Err(A::Error::custom(
-                        "invalid, duplicate or excess protection ID",
-                    ));
-                }
-                entries.insert(key, map.next_value()?);
-            }
-            Ok(entries)
-        }
-    }
-    deserializer.deserialize_map(Unique(PhantomData))
-}
+use camilladsp_schema::protection::{Instance, MAX_DESTINATIONS, Parameters, valid_id};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Id(pub(super) [u8; 32]);
+struct Id([u8; 32]);
 impl Id {
-    pub(super) fn valid(s: &str) -> bool {
-        (1..=31).contains(&s.len())
-            && s.as_bytes()[0].is_ascii_lowercase()
-            && s.bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-    }
-    pub(super) fn new(s: &str) -> Res<Self> {
-        if !Self::valid(s) {
-            return Err(invalid("invalid protection ID"));
+    fn new(s: &str) -> Res<Self> {
+        if !valid_id(s) {
+            return Err("invalid protection ID".into());
         }
         let mut id = Self::default();
         id.0[..s.len()].copy_from_slice(s.as_bytes());
@@ -74,104 +26,29 @@ impl Id {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Parameters {
-    #[serde(deserialize_with = "unique")]
-    pub signals: BTreeMap<String, Signal>,
-    #[serde(deserialize_with = "unique")]
-    pub destinations: BTreeMap<String, String>,
-    #[serde(deserialize_with = "unique")]
-    pub policies: BTreeMap<String, Instance>,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Role {
-    Tweeter,
-    Midwoofer,
-    Sub,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Signal {
-    pub lane: usize,
-    pub role: Role,
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PolicyId(Id);
+
+impl PolicyId {
+    pub fn text(&self) -> Option<&str> {
+        self.0.text()
+    }
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Instance {
-    Peak {
-        targets: Vec<String>,
-        limit_dbfs: f64,
-    },
-    Rms {
-        targets: Vec<String>,
-        limit_dbfs: f64,
-        hold_s: f64,
-    },
-    ShortPower {
-        targets: Vec<String>,
-        limit_dbfs: f64,
-        tau_s: f64,
-    },
-    LongPower {
-        targets: Vec<String>,
-        limit_dbfs: f64,
-        tau_s: f64,
-    },
-    CrestTone {
-        targets: Vec<String>,
-        min_rms_dbfs: f64,
-        max_crest_db: f64,
-        hold_s: f64,
-    },
-    Excursion {
-        targets: Vec<String>,
-        model: Box<super::excursion::Pack>,
-    },
-    TweeterLf {
-        targets: Vec<String>,
-        expected_highpass_hz: f64,
-        limit_dbfs: f64,
-        energy_blocks: u8,
-        hold_blocks: u8,
-    },
-    SignedDc {
-        targets: Vec<String>,
-        limit_fs: f64,
-        window_blocks: u8,
-        same_sign_windows: u8,
-    },
-    Frozen {
-        targets: Vec<String>,
-        floor_dbfs: f64,
-        crest_tolerance_db: f64,
-        quantum_db: f64,
-        hold_s: f64,
-    },
-}
-impl Instance {
-    fn descriptor(&self) -> (&[String], Reason) {
-        match self {
-            Self::Excursion { targets, .. } => (targets, Reason::Excursion),
-            Self::TweeterLf { targets, .. } => (targets, Reason::TweeterLf),
-            Self::SignedDc { targets, .. } => (targets, Reason::PositiveDc),
-            Self::Peak { targets, .. } => (targets, Reason::Peak),
-            Self::Rms { targets, .. } => (targets, Reason::Rms),
-            Self::ShortPower { targets, .. } => (targets, Reason::ShortPower),
-            Self::LongPower { targets, .. } => (targets, Reason::LongPower),
-            Self::CrestTone { targets, .. } => (targets, Reason::Tone),
-            Self::Frozen { targets, .. } => (targets, Reason::DcFrozen),
-        }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct DestinationId(Id);
+
+impl DestinationId {
+    pub fn text(&self) -> Option<&str> {
+        self.0.text()
     }
 }
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Destination {
-    pub id: Id,
+    pub id: DestinationId,
     pub lane: usize,
-    pub policies: [Id; Reason::Excursion as usize + 1],
+    pub policies: [PolicyId; Reason::Excursion as usize + 1],
     pub model: Option<super::excursion::Model>,
     pub peak: Option<f64>,
     pub policy: Policy,
@@ -181,7 +58,6 @@ pub(super) struct Destination {
 // separately from work per candidate. One work unit visits one sample of
 // one lane or destination. Each destination has at most one of each policy.
 const MAX_LANES: usize = 4096;
-const MAX_DESTINATIONS: usize = 1024;
 const MAX_WORK: usize = 1 << 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -200,8 +76,8 @@ pub enum Revision {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Target {
-    pub policy: Id,
-    pub destination: Id,
+    pub policy: PolicyId,
+    pub destination: DestinationId,
     pub lane: usize,
     pub kind: &'static str,
     pub version: u8,
@@ -244,7 +120,9 @@ impl Plan {
         self.required_frames
     }
 
-    // A changed threshold keeps the same thermal state. A changed tau does not.
+    // BTreeMap order fixes destination indices and shared LF filter owners.
+    // Peak has no history. Power limits can change without changing the EWMA.
+    // For other policies require the same definition before reusing state.
     pub(super) fn same_binding(&self, other: &Self) -> bool {
         self.geometry == other.geometry
             && self.revision == other.revision
@@ -255,14 +133,30 @@ impl Plan {
                 .iter()
                 .zip(&other.destinations)
                 .all(|(a, b)| {
-                    a.policy.short_step == b.policy.short_step
-                        && a.policy.long_step == b.policy.long_step
-                        && self.model(a) == other.model(b)
+                    a.policies.iter().zip(&b.policies).all(|(&old, &new)| {
+                        match (self.instance(old), other.instance(new)) {
+                            (None | Some(Instance::Peak { .. }), Some(Instance::Peak { .. })) => {
+                                true
+                            }
+                            (
+                                Some(Instance::ShortPower { .. }),
+                                Some(Instance::ShortPower { .. }),
+                            ) => a.policy.short_step == b.policy.short_step,
+                            (
+                                Some(Instance::LongPower { .. }),
+                                Some(Instance::LongPower { .. }),
+                            ) => a.policy.long_step == b.policy.long_step,
+                            (old, new) => old == new,
+                        }
+                    })
                 })
     }
 
-    pub(super) fn same_load(&self, other: &Self, id: Id) -> bool {
-        let name = id.text().unwrap();
+    pub(super) fn same_load(&self, other: &Self, id: DestinationId) -> bool {
+        // The caller matched the same compiled destination in both plans.
+        let name = id
+            .text()
+            .expect("compiled destination IDs are nonempty ASCII");
         let signal = &self.parameters.destinations[name];
         self.geometry.rate == other.geometry.rate
             && self.revision == other.revision
@@ -270,39 +164,43 @@ impl Plan {
             && self.parameters.signals[signal] == other.parameters.signals[signal]
     }
 
-    fn model(&self, dest: &Destination) -> Option<&super::Pack> {
-        let id = dest.policies[Reason::Excursion as usize].text()?;
-        match &self.parameters.policies[id] {
-            Instance::Excursion { model, .. } => Some(model),
-            _ => unreachable!(),
-        }
+    fn instance(&self, policy: PolicyId) -> Option<&Instance> {
+        let name = policy.text()?;
+        // Compilation fills slots only from this plan's immutable inventory.
+        Some(&self.parameters.policies[name])
     }
 }
 
-fn power(db: f64) -> Res<f64> {
+fn power(field: &str, db: f64) -> Res<f64> {
     let value = 10f64.powf(db / 10.0);
     if db.is_finite() && db < 0.0 && value > 0.0 {
         Ok(value)
     } else {
-        Err(invalid("invalid protection level"))
+        Err(
+            format!("'{field}' must be finite, below 0 dBFS and representable as positive power")
+                .into(),
+        )
     }
 }
-fn positive(value: f64) -> Res<f64> {
+
+fn positive(field: &str, value: f64) -> Res<f64> {
     if value.is_finite() && value > 0.0 {
         Ok(value)
     } else {
-        Err(invalid("invalid positive protection parameter"))
+        Err(format!("'{field}' must be finite and positive").into())
     }
 }
-fn frames(seconds: f64, sample_rate: usize) -> Res<u64> {
-    let count = (positive(seconds)? * sample_rate as f64).ceil();
+
+fn frames(field: &str, seconds: f64, sample_rate: usize) -> Res<u64> {
+    let count = (positive(field, seconds)? * sample_rate as f64).ceil();
     if count >= i64::MAX as f64 {
-        return Err(invalid("protection duration overflow"));
+        return Err(format!("'{field}' exceeds the supported duration").into());
     }
     Ok(count as u64)
 }
+
 fn power_step(tau: f64, geometry: Geometry, revision: Revision) -> Res<PowerStep> {
-    frames(tau, geometry.rate)?;
+    frames("tau_s", tau, geometry.rate)?;
     let per_block = revision == Revision::Historical;
     let exponent = if per_block {
         -(geometry.block as f64 / geometry.rate as f64) / tau
@@ -317,263 +215,298 @@ fn power_step(tau: f64, geometry: Geometry, revision: Revision) -> Res<PowerStep
     })
 }
 
-impl Parameters {
-    pub fn compile(self, geometry: Geometry, revision: Revision) -> Res<Plan> {
-        let Geometry {
-            rate: sample_rate,
-            block,
-            lanes: channels,
-        } = geometry;
-        let count = self.destinations.len();
-        if sample_rate == 0
-            || sample_rate > u32::MAX as usize
-            || block == 0
-            || !(1..=MAX_LANES).contains(&channels)
+impl Geometry {
+    fn validate(self, count: usize) -> Res<()> {
+        if self.rate == 0
+            || self.rate > u32::MAX as usize
+            || self.block == 0
+            || !(1..=MAX_LANES).contains(&self.lanes)
             || !(1..=MAX_DESTINATIONS).contains(&count)
-            || block > MAX_WORK / (channels + count)
+            || self.block > MAX_WORK / (self.lanes + count)
         {
-            return Err(invalid(
-                "unsupported protection geometry or processing capacity",
-            ));
+            return Err(format!("unsupported protection geometry or processing capacity for {self:?} and {count} destinations").into());
         }
-        if self.signals.is_empty()
-            || self.signals.len() > channels
-            || self.policies.is_empty()
-            || self.policies.len() > 9 * count
-        {
-            return Err(invalid("invalid signal or policy inventory"));
-        }
-        let mut lanes = BTreeSet::new();
-        for (name, signal) in &self.signals {
-            Id::new(name)?;
-            if signal.lane >= channels
-                || !lanes.insert(signal.lane)
-                || !self.destinations.values().any(|s| s == name)
-            {
-                return Err(invalid("unused signal, duplicate or out-of-range lane"));
-            }
-        }
-        let mut remaining = 9 * count;
-        for (name, instance) in &self.policies {
-            Id::new(name)?;
-            let (targets, _) = instance.descriptor();
-            if targets.is_empty()
-                || targets.len() > remaining
-                || targets.windows(2).any(|w| w[0] >= w[1])
-                || targets.iter().any(|s| !self.destinations.contains_key(s))
-            {
-                return Err(invalid(
-                    "empty, unsorted, repeated or unknown policy target",
-                ));
-            }
-            remaining -= targets.len();
-        }
+        Ok(())
+    }
+}
+
+impl Plan {
+    pub fn compile(parameters: Parameters, geometry: Geometry, revision: Revision) -> Res<Self> {
+        let count = parameters.destinations.len();
+        geometry.validate(count)?;
+        parameters.validate_inventory(geometry.lanes)?;
+        let mut compiler = Compiler {
+            geometry,
+            revision,
+            lf_sources: BTreeMap::new(),
+            targets: Vec::new(),
+            model_frames: 0,
+        };
         let mut destinations = Vec::with_capacity(count);
-        let mut peak_floor = vec![f64::INFINITY; channels];
-        let mut required_frames = block as u64;
-        let mut model_frames = 0;
-        let mut lf_sources = BTreeMap::new();
-        let mut resolved = Vec::new();
-        for (index, (id, source)) in self.destinations.iter().enumerate() {
-            let signal = self
-                .signals
-                .get(source)
-                .ok_or("unknown destination signal")?;
-            let mut dest = Destination {
-                id: Id::new(id)?,
-                lane: signal.lane,
-                ..Default::default()
-            };
-            let mut peak_db = 0.0;
-            let mut ceiling = f64::NEG_INFINITY;
-            let (mut short, mut long) = (None, None);
-            for (name, instance) in &self.policies {
-                let (targets, reason) = instance.descriptor();
-                if targets.binary_search(id).is_err() {
-                    continue;
-                }
-                let slot = &mut dest.policies[reason.policy_slot()];
-                if *slot != Id::default() {
-                    return Err(invalid("overlapping kind and destination"));
-                }
-                *slot = Id::new(name)?;
-                let p = &mut dest.policy;
-                let q = match *instance {
-                    Instance::Peak { limit_dbfs, .. } => {
-                        if !(-120.0..=0.0).contains(&limit_dbfs) {
-                            return Err(invalid("invalid peak threshold"));
-                        }
-                        peak_db = limit_dbfs;
-                        let limit = 10f64.powf(peak_db / 20.0);
-                        dest.peak = Some(limit);
-                        peak_floor[dest.lane] = peak_floor[dest.lane].min(limit);
-                        0
-                    }
-                    Instance::Rms {
-                        limit_dbfs, hold_s, ..
-                    } => {
-                        ceiling = ceiling.max(limit_dbfs);
-                        p.rms_limit = Some(power(limit_dbfs)?);
-                        p.rms_frames = frames(hold_s, sample_rate)?;
-                        p.rms_frames
-                    }
-                    Instance::ShortPower {
-                        limit_dbfs, tau_s, ..
-                    } => {
-                        ceiling = ceiling.max(limit_dbfs);
-                        p.short_limit = Some(power(limit_dbfs)?);
-                        p.short_step = power_step(tau_s, geometry, revision)?;
-                        p.prearm_step = power_step(tau_s / 2.5, geometry, revision)?;
-                        short = Some((limit_dbfs, tau_s));
-                        frames(2.0 * tau_s, sample_rate)?
-                    }
-                    Instance::LongPower {
-                        limit_dbfs, tau_s, ..
-                    } => {
-                        ceiling = ceiling.max(limit_dbfs);
-                        p.long_limit = Some(power(limit_dbfs)?);
-                        p.long_step = power_step(tau_s, geometry, revision)?;
-                        long = Some((limit_dbfs, tau_s));
-                        0
-                    }
-                    Instance::CrestTone {
-                        min_rms_dbfs,
-                        max_crest_db,
-                        hold_s,
-                        ..
-                    } => {
-                        if signal.role != Role::Tweeter {
-                            return Err(invalid("crest tone requires tweeter"));
-                        }
-                        ceiling = ceiling.max(min_rms_dbfs);
-                        p.tone_limit = Some(power(min_rms_dbfs)?);
-                        p.tone_crest = positive(max_crest_db)?;
-                        p.tone_frames = frames(hold_s, sample_rate)?;
-                        p.tone_frames
-                    }
-                    Instance::Excursion { ref model, .. } => {
-                        if signal.role == Role::Tweeter || targets.len() != 1 {
-                            return Err(invalid(
-                                "excursion requires one sub or midwoofer destination",
-                            ));
-                        }
-                        dest.model = Some(model.compile(id, sample_rate, block)?);
-                        model_frames =
-                            model_frames.max(block as u64 * u64::from(model.settle_blocks));
-                        block as u64 * u64::from(model.settle_blocks)
-                    }
-                    Instance::TweeterLf {
-                        expected_highpass_hz,
-                        limit_dbfs,
-                        energy_blocks,
-                        hold_blocks,
-                        ..
-                    } => {
-                        if signal.role != Role::Tweeter
-                            || !(1..=32).contains(&energy_blocks)
-                            || !(1..=64).contains(&hold_blocks)
-                        {
-                            return Err(invalid(
-                                "invalid tweeter LF role, integration or persistence",
-                            ));
-                        }
-                        // Identical filters on a shared lane advance once per candidate.
-                        let source = *lf_sources
-                            .entry((signal.lane, expected_highpass_hz.to_bits()))
-                            .or_insert(index);
-                        let measurement = super::Measurement::compile(
-                            expected_highpass_hz,
-                            geometry,
-                            energy_blocks,
-                            hold_blocks,
-                        )?;
-                        p.tweeter_lf = Some(super::tweeter_lf::TweeterLf {
-                            measurement,
-                            revision,
-                            source,
-                            limit_power: power(limit_dbfs)?,
-                        });
-                        measurement.required_frames
-                    }
-                    Instance::SignedDc {
-                        limit_fs,
-                        window_blocks,
-                        same_sign_windows,
-                        ..
-                    } => {
-                        if !(64..=192).contains(&window_blocks)
-                            || !(2..=8).contains(&same_sign_windows)
-                            || !(limit_fs > 0.0 && limit_fs <= 1.0)
-                        {
-                            return Err(invalid("invalid signed DC window, persistence or limit"));
-                        }
-                        p.signed_dc = Some(super::policy::SignedDc {
-                            limit_fs,
-                            frames: block * usize::from(window_blocks),
-                            window_blocks,
-                            same_sign_windows,
-                        });
-                        // All factors are bounded above before widening.
-                        block as u64 * u64::from(window_blocks) * (1 + u64::from(same_sign_windows))
-                    }
-                    Instance::Frozen {
-                        floor_dbfs,
-                        crest_tolerance_db,
-                        quantum_db,
-                        hold_s,
-                        ..
-                    } => {
-                        ceiling = ceiling.max(floor_dbfs);
-                        p.freeze_floor = Some(power(floor_dbfs)?);
-                        p.dc_tolerance = positive(crest_tolerance_db)?;
-                        p.epsilon = positive(quantum_db)?;
-                        p.dc_frames = frames(hold_s, sample_rate)?;
-                        p.dc_frames
-                    }
-                };
-                let version = match reason {
-                    Reason::ShortPower | Reason::LongPower | Reason::TweeterLf
-                        if revision == Revision::Corrected =>
-                    {
-                        2
-                    }
-                    _ => 1,
-                };
-                let effective_frames = q.div_ceil(block as u64) * block as u64;
-                required_frames = required_frames.max(effective_frames);
-                resolved.push(Target {
-                    policy: *slot,
-                    destination: dest.id,
-                    lane: dest.lane,
-                    kind: reason.kind(),
-                    version,
-                    frames: q,
-                    effective_frames,
-                    lf: if reason == Reason::TweeterLf {
-                        p.tweeter_lf.map(|lf| lf.measurement)
-                    } else {
-                        None
-                    },
-                });
-            }
-            if ceiling >= peak_db
-                || long.is_some_and(|(db, tau)| short.is_none_or(|(s, t)| db >= s || tau <= t))
-            {
-                return Err(invalid(
-                    "incompatible destination thresholds or power time constants",
-                ));
+        let mut peak_floor = vec![f64::INFINITY; geometry.lanes];
+        for (index, (id, source)) in parameters.destinations.iter().enumerate() {
+            // Inventory validation resolved every source before plan preparation.
+            let lane = parameters.signals[source].lane;
+            let dest = compiler.destination(index, id, lane, &parameters.policies)?;
+            if let Some(peak) = dest.peak {
+                peak_floor[lane] = peak_floor[lane].min(peak);
             }
             destinations.push(dest);
         }
-        Ok(Plan {
+        let required_frames = compiler
+            .targets
+            .iter()
+            .map(|t| t.effective_frames)
+            .fold(geometry.block as u64, u64::max);
+        Ok(Self {
             geometry,
             revision,
             destinations,
             peak_floor,
-            model_frames,
+            model_frames: compiler.model_frames,
             required_frames,
-            parameters: self,
-            targets: resolved,
+            parameters,
+            targets: compiler.targets,
+        })
+    }
+}
+
+struct Compiler {
+    geometry: Geometry,
+    revision: Revision,
+    lf_sources: BTreeMap<(usize, u64), usize>,
+    targets: Vec<Target>,
+    model_frames: u64,
+}
+
+// Compare configured dB values before conversion to rounded linear power.
+#[derive(Default)]
+struct Limits {
+    peak_db: f64,
+    ceiling: Option<f64>,
+    short: Option<(f64, f64)>,
+    long: Option<(f64, f64)>,
+}
+
+impl Limits {
+    fn level(&mut self, field: &str, db: f64) -> Res<f64> {
+        let value = power(field, db)?;
+        self.ceiling = Some(self.ceiling.map_or(db, |old| old.max(db)));
+        Ok(value)
+    }
+
+    fn validate(self, id: &str) -> Res<()> {
+        if self.ceiling.is_some_and(|db| db >= self.peak_db) {
+            return Err(format!(
+                "destination '{id}' requires sustained levels below the peak limit"
+            )
+            .into());
+        }
+        if let Some((db, tau)) = self.long
+            && self.short.is_none_or(|(s, t)| db >= s || tau <= t)
+        {
+            return Err(format!("destination '{id}' requires short power with higher 'limit_dbfs' and shorter 'tau_s' than long power").into());
+        }
+        Ok(())
+    }
+}
+
+impl Compiler {
+    fn destination(
+        &mut self,
+        index: usize,
+        id: &str,
+        lane: usize,
+        policies: &BTreeMap<String, Instance>,
+    ) -> Res<Destination> {
+        let mut dest = Destination {
+            id: DestinationId(Id::new(id)?),
+            lane,
+            ..Default::default()
+        };
+        let mut limits = Limits::default();
+        for (name, instance) in policies {
+            if instance
+                .targets()
+                .binary_search_by(|s| s.as_str().cmp(id))
+                .is_err()
+            {
+                continue;
+            }
+            let (reason, frames) = self
+                .policy(instance, id, index, &mut dest, &mut limits)
+                .map_err(|err| format!("policy '{name}' at destination '{id}', {err}"))?;
+            let policy = PolicyId(Id::new(name)?);
+            dest.policies[reason.policy_slot()] = policy;
+            let version = match reason {
+                Reason::ShortPower | Reason::LongPower | Reason::TweeterLf
+                    if self.revision == Revision::Corrected =>
+                {
+                    2
+                }
+                _ => 1,
+            };
+            let block = self.geometry.block as u64;
+            self.targets.push(Target {
+                policy,
+                destination: dest.id,
+                lane,
+                kind: reason.kind(),
+                version,
+                frames,
+                effective_frames: frames.div_ceil(block) * block,
+                lf: if reason == Reason::TweeterLf {
+                    dest.policy.tweeter_lf.map(|lf| lf.measurement)
+                } else {
+                    None
+                },
+            });
+        }
+        limits.validate(id)?;
+        Ok(dest)
+    }
+
+    fn policy(
+        &mut self,
+        instance: &Instance,
+        id: &str,
+        index: usize,
+        dest: &mut Destination,
+        limits: &mut Limits,
+    ) -> Res<(Reason, u64)> {
+        let geometry = self.geometry;
+        let revision = self.revision;
+        let sample_rate = geometry.rate;
+        let block = geometry.block;
+        let p = &mut dest.policy;
+        Ok(match *instance {
+            Instance::Peak { limit_dbfs, .. } => {
+                if !(-120.0..=0.0).contains(&limit_dbfs) {
+                    return Err("'limit_dbfs' must be between -120 and 0".into());
+                }
+                limits.peak_db = limit_dbfs;
+                dest.peak = Some(10f64.powf(limit_dbfs / 20.0));
+                (Reason::Peak, 0)
+            }
+            Instance::Rms {
+                limit_dbfs, hold_s, ..
+            } => {
+                p.rms_limit = Some(limits.level("limit_dbfs", limit_dbfs)?);
+                p.rms_frames = frames("hold_s", hold_s, sample_rate)?;
+                (Reason::Rms, p.rms_frames)
+            }
+            Instance::ShortPower {
+                limit_dbfs, tau_s, ..
+            } => {
+                p.short_limit = Some(limits.level("limit_dbfs", limit_dbfs)?);
+                p.short_step = power_step(tau_s, geometry, revision)?;
+                p.prearm_step = power_step(tau_s / 2.5, geometry, revision)?;
+                limits.short = Some((limit_dbfs, tau_s));
+                (
+                    Reason::ShortPower,
+                    frames("tau_s", 2.0 * tau_s, sample_rate)?,
+                )
+            }
+            Instance::LongPower {
+                limit_dbfs, tau_s, ..
+            } => {
+                p.long_limit = Some(limits.level("limit_dbfs", limit_dbfs)?);
+                p.long_step = power_step(tau_s, geometry, revision)?;
+                limits.long = Some((limit_dbfs, tau_s));
+                (Reason::LongPower, 0)
+            }
+            Instance::CrestTone {
+                min_rms_dbfs,
+                max_crest_db,
+                hold_s,
+                ..
+            } => {
+                p.tone_limit = Some(limits.level("min_rms_dbfs", min_rms_dbfs)?);
+                p.tone_crest = positive("max_crest_db", max_crest_db)?;
+                p.tone_frames = frames("hold_s", hold_s, sample_rate)?;
+                (Reason::Tone, p.tone_frames)
+            }
+            Instance::Excursion { ref model, .. } => {
+                dest.model = Some(
+                    super::excursion::Model::compile(model, id, sample_rate, block)
+                        .map_err(|err| format!("'model' failed validation ({err})"))?,
+                );
+                let settling = block as u64 * u64::from(model.settle_blocks);
+                self.model_frames = self.model_frames.max(settling);
+                (Reason::Excursion, settling)
+            }
+            Instance::TweeterLf {
+                expected_highpass_hz,
+                limit_dbfs,
+                energy_blocks,
+                hold_blocks,
+                ..
+            } => {
+                if !(1..=32).contains(&energy_blocks) {
+                    return Err("'energy_blocks' must be between 1 and 32".into());
+                }
+                if !(1..=64).contains(&hold_blocks) {
+                    return Err("'hold_blocks' must be between 1 and 64".into());
+                }
+                // Identical filters on a shared lane advance once per candidate.
+                let source = *self
+                    .lf_sources
+                    .entry((dest.lane, expected_highpass_hz.to_bits()))
+                    .or_insert(index);
+                let measurement = super::Measurement::compile(
+                    expected_highpass_hz,
+                    geometry,
+                    energy_blocks,
+                    hold_blocks,
+                )?;
+                p.tweeter_lf = Some(super::tweeter_lf::TweeterLf {
+                    measurement,
+                    revision,
+                    source,
+                    limit_power: power("limit_dbfs", limit_dbfs)?,
+                });
+                (Reason::TweeterLf, measurement.required_frames)
+            }
+            Instance::SignedDc {
+                limit_fs,
+                window_blocks,
+                same_sign_windows,
+                ..
+            } => {
+                if !(64..=192).contains(&window_blocks) {
+                    return Err("'window_blocks' must be between 64 and 192".into());
+                }
+                if !(2..=8).contains(&same_sign_windows) {
+                    return Err("'same_sign_windows' must be between 2 and 8".into());
+                }
+                if !(limit_fs > 0.0 && limit_fs <= 1.0) {
+                    return Err("'limit_fs' must be positive and at most 1".into());
+                }
+                p.signed_dc = Some(super::policy::SignedDc {
+                    limit_fs,
+                    frames: block * usize::from(window_blocks),
+                    window_blocks,
+                    same_sign_windows,
+                });
+                // All factors are bounded above before widening.
+                (
+                    Reason::PositiveDc,
+                    block as u64 * u64::from(window_blocks) * (1 + u64::from(same_sign_windows)),
+                )
+            }
+            Instance::Frozen {
+                floor_dbfs,
+                crest_tolerance_db,
+                quantum_db,
+                hold_s,
+                ..
+            } => {
+                p.freeze_floor = Some(limits.level("floor_dbfs", floor_dbfs)?);
+                p.dc_tolerance = positive("crest_tolerance_db", crest_tolerance_db)?;
+                p.epsilon = positive("quantum_db", quantum_db)?;
+                p.dc_frames = frames("hold_s", hold_s, sample_rate)?;
+                (Reason::DcFrozen, p.dc_frames)
+            }
         })
     }
 }
@@ -596,7 +529,7 @@ mod tests {
             (32000, 64, 6, 64000),
         ] {
             let g = Geometry { rate, block, lanes };
-            let plan = parameters(true).compile(g, Revision::Corrected).unwrap();
+            let plan = Plan::compile(parameters(true), g, Revision::Corrected).unwrap();
             assert_eq!(plan.required_frames(), expected);
             let mut e = SignalEngine::new(plan, Context::Normal);
             let mut a = vec![vec![0.01; block]; lanes];
@@ -616,9 +549,34 @@ mod tests {
             (48000, 1024, 4096),
         ] {
             assert!(
-                parameters(true)
-                    .compile(Geometry { rate, block, lanes }, Revision::Historical)
-                    .is_err()
+                Plan::compile(
+                    parameters(true),
+                    Geometry { rate, block, lanes },
+                    Revision::Historical
+                )
+                .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_levels_and_durations_identify_the_policy_destination_and_field() {
+        for (limit, hold, field) in [(-12.0, 0.0, "hold_s"), (0.0, 0.01, "limit_dbfs")] {
+            let mut params = parameters(false);
+            params.policies.insert(
+                "mid_rms".into(),
+                Instance::Rms {
+                    targets: vec!["mid_l".into()],
+                    limit_dbfs: limit,
+                    hold_s: hold,
+                },
+            );
+            let err = Plan::compile(params, GEOMETRY, Revision::Corrected)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains("mid_rms") && err.contains("mid_l") && err.contains(field),
+                "{err}"
             );
         }
     }
@@ -644,7 +602,7 @@ mod tests {
             *bad.pointer_mut(path).unwrap() = value;
             let params: Parameters = serde_json::from_value(bad).unwrap();
             assert!(
-                params.compile(GEOMETRY, Revision::Corrected).is_err(),
+                Plan::compile(params, GEOMETRY, Revision::Corrected).is_err(),
                 "{path}"
             );
         }

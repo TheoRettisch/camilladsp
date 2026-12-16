@@ -163,8 +163,9 @@ without changing the real pipeline or exercising a physical output.
 
 ## Standalone boundary
 
-The only upstream source edit is the module declaration in `src/lib.rs`. Call
-`Parameters::compile(geometry, revision)`, then `SignalEngine::new(plan, context)`.
+The standalone configuration types and inventory checks live in
+`camilladsp_schema::protection`. The engine prepares the numerical models and owns all detector
+state. Call `Plan::compile(parameters, geometry, revision)`, then `SignalEngine::new(plan, context)`.
 The v4 fixtures supply only signals, destinations and policies. Neither a graph nor a routing
 digest is required. `Plan::targets()` reports resolved policy IDs, versions, raw observation
 contributions and whole-block frames. Divide by the effective rate for seconds. A 2 s hold at
@@ -176,10 +177,24 @@ hold decision to `process`. A malformed block returns `Discard`. Other blocks re
 `Candidate` or all-lane `Silence`. Detector state advances from the candidate even while held or
 latched. Excursion commits the selected output. The caller reports any missing span through
 `interrupt`. No observation clears an external hold or changes context. A new attempt starts
-without credit. Plan origins and fault generations are local to the engine. A compatible edit
-keeps heat, resets continuous histories and retains the original fault. Incompatible edits require
-explicit retirement under inhibition. Only matched loads with compatible power steps migrate.
-The caller owns actual inhibition, graph identity and any future exact command binding.
+without credit. Read the resulting interval through the accessors on `Observation`.
+
+Use `replace` only with uninterrupted candidate and forwarded streams. An identical plan is a
+no-op. A compatible edit starts a new observation attempt and retains the detector histories,
+including both excursion trajectories. Geometry, revision and bindings must match. Peak limits
+may change and peak coverage may be added. Power limits may change with unchanged power steps.
+Other stateful policies must retain their definitions. Rejected edits leave the engine untouched.
+
+When continuity cannot be established or an edit is incompatible, inhibit and retire the old
+stream before calling `install_after_retirement`. This restarts consecutive histories and settling
+even for the same plan. Only matched loads with compatible power steps migrate their heat.
+The runtime must independently reject loss of required protection or managed hold on a live run.
+
+The original fault survives both paths. Plan origins and generations are local to one engine.
+`reset` accepts only its exact latched fault, including a private engine identity that distinguishes
+reconstructed engines within this process. The managed caller must also bind each authorized reset
+to the current owner, engine lifetime, stream and installed configuration. A successful reset
+leaves managed output held.
 
 ### Technical limits and arithmetic
 

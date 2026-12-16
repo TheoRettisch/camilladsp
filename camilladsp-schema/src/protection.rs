@@ -1,0 +1,270 @@
+//! Standalone detector configuration and structural validation.
+//! Numerical preparation at the effective geometry belongs to the signal engine.
+use crate::Res;
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{Error, MapAccess, Visitor},
+};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+    marker::PhantomData,
+};
+
+pub const MAX_DESTINATIONS: usize = 1024;
+const POLICIES_PER_DESTINATION: usize = 9;
+
+// Serde's ordinary BTreeMap deserializer silently overwrites duplicate keys.
+fn unique<'de, D, V>(deserializer: D) -> Result<BTreeMap<String, V>, D::Error>
+where
+    D: Deserializer<'de>,
+    V: Deserialize<'de>,
+{
+    struct Unique<V>(PhantomData<V>);
+    impl<'de, V: Deserialize<'de>> Visitor<'de> for Unique<V> {
+        type Value = BTreeMap<String, V>;
+        fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            f.write_str("a mapping with unique protection IDs")
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut entries = BTreeMap::new();
+            while let Some(key) = map.next_key::<String>()? {
+                if !valid_id(&key)
+                    || entries.contains_key(&key)
+                    || entries.len() == MAX_DESTINATIONS * POLICIES_PER_DESTINATION
+                {
+                    return Err(A::Error::custom(format!(
+                        "invalid, duplicate or excess protection ID '{key}'"
+                    )));
+                }
+                entries.insert(key, map.next_value()?);
+            }
+            Ok(entries)
+        }
+    }
+    deserializer.deserialize_map(Unique(PhantomData))
+}
+
+pub fn valid_id(s: &str) -> bool {
+    (1..=31).contains(&s.len())
+        && s.as_bytes()[0].is_ascii_lowercase()
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Parameters {
+    #[serde(deserialize_with = "unique")]
+    pub signals: BTreeMap<String, Signal>,
+    #[serde(deserialize_with = "unique")]
+    pub destinations: BTreeMap<String, String>,
+    #[serde(deserialize_with = "unique")]
+    pub policies: BTreeMap<String, Instance>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    Tweeter,
+    Midwoofer,
+    Sub,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Signal {
+    pub lane: usize,
+    pub role: Role,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Instance {
+    Peak {
+        targets: Vec<String>,
+        limit_dbfs: f64,
+    },
+    Rms {
+        targets: Vec<String>,
+        limit_dbfs: f64,
+        hold_s: f64,
+    },
+    ShortPower {
+        targets: Vec<String>,
+        limit_dbfs: f64,
+        tau_s: f64,
+    },
+    LongPower {
+        targets: Vec<String>,
+        limit_dbfs: f64,
+        tau_s: f64,
+    },
+    CrestTone {
+        targets: Vec<String>,
+        min_rms_dbfs: f64,
+        max_crest_db: f64,
+        hold_s: f64,
+    },
+    Excursion {
+        targets: Vec<String>,
+        model: Box<Pack>,
+    },
+    TweeterLf {
+        targets: Vec<String>,
+        expected_highpass_hz: f64,
+        limit_dbfs: f64,
+        energy_blocks: u8,
+        hold_blocks: u8,
+    },
+    SignedDc {
+        targets: Vec<String>,
+        limit_fs: f64,
+        window_blocks: u8,
+        same_sign_windows: u8,
+    },
+    Frozen {
+        targets: Vec<String>,
+        floor_dbfs: f64,
+        crest_tolerance_db: f64,
+        quantum_db: f64,
+        hold_s: f64,
+    },
+}
+
+impl Instance {
+    pub fn targets(&self) -> &[String] {
+        match self {
+            Self::Peak { targets, .. }
+            | Self::Rms { targets, .. }
+            | Self::ShortPower { targets, .. }
+            | Self::LongPower { targets, .. }
+            | Self::CrestTone { targets, .. }
+            | Self::Excursion { targets, .. }
+            | Self::TweeterLf { targets, .. }
+            | Self::SignedDc { targets, .. }
+            | Self::Frozen { targets, .. } => targets,
+        }
+    }
+}
+
+impl Parameters {
+    /// Check inventory and coverage before preparing any numerical state.
+    pub fn validate_inventory(&self, channels: usize) -> Res<()> {
+        let count = self.destinations.len();
+        if !(1..=MAX_DESTINATIONS).contains(&count) {
+            return Err(format!("expected 1 to {MAX_DESTINATIONS} protection destinations").into());
+        }
+        if self.signals.is_empty() || self.signals.len() > channels {
+            return Err(format!("expected 1 to {channels} protection signals").into());
+        }
+        let mut remaining = POLICIES_PER_DESTINATION * count;
+        if self.policies.is_empty() || self.policies.len() > remaining {
+            return Err(format!("expected 1 to {remaining} protection policies").into());
+        }
+        let mut lanes = BTreeSet::new();
+        for (name, signal) in &self.signals {
+            if !valid_id(name) {
+                return Err(format!("invalid signal ID '{name}'").into());
+            }
+            if signal.lane >= channels || !lanes.insert(signal.lane) {
+                return Err(format!(
+                    "signal '{name}' has duplicate or out-of-range lane {}",
+                    signal.lane
+                )
+                .into());
+            }
+            if !self.destinations.values().any(|s| s == name) {
+                return Err(format!("unused protection signal '{name}'").into());
+            }
+        }
+        for (name, source) in &self.destinations {
+            if !valid_id(name) {
+                return Err(format!("invalid destination ID '{name}'").into());
+            }
+            if !self.signals.contains_key(source) {
+                return Err(
+                    format!("destination '{name}' refers to unknown signal '{source}'").into(),
+                );
+            }
+        }
+        let mut covered = std::collections::HashSet::new();
+        for (name, instance) in &self.policies {
+            if !valid_id(name) {
+                return Err(format!("invalid policy ID '{name}'").into());
+            }
+            let targets = instance.targets();
+            if targets.is_empty()
+                || targets.len() > remaining
+                || targets.windows(2).any(|w| w[0] >= w[1])
+            {
+                return Err(format!(
+                    "policy '{name}' requires a nonempty, bounded, strictly sorted list of targets"
+                )
+                .into());
+            }
+            remaining -= targets.len();
+            for id in targets {
+                let source = self
+                    .destinations
+                    .get(id)
+                    .ok_or_else(|| format!("policy '{name}' targets unknown destination '{id}'"))?;
+                if !covered.insert((id, std::mem::discriminant(instance))) {
+                    return Err(format!("policy '{name}' overlaps another policy of the same kind at destination '{id}'").into());
+                }
+                let role = self.signals[source].role;
+                match instance {
+                    Instance::CrestTone { .. } | Instance::TweeterLf { .. }
+                        if role != Role::Tweeter =>
+                    {
+                        return Err(format!(
+                            "policy '{name}' requires a tweeter at destination '{id}'"
+                        )
+                        .into());
+                    }
+                    Instance::Excursion { .. } if role == Role::Tweeter || targets.len() != 1 => {
+                        return Err(format!(
+                            "policy '{name}' requires one sub or midwoofer destination, got '{id}'"
+                        )
+                        .into());
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Driver {
+    pub re_ohm: f64,
+    pub le_h: f64,
+    pub bl_n_per_a: f64,
+    pub mms_kg: f64,
+    pub rms_ns_per_m: f64,
+    pub cms_m_per_n: f64,
+    pub sd_m2: f64,
+    pub vb_m3: f64,
+    pub rho_kg_per_m3: f64,
+    pub c_m_per_s: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pack {
+    #[serde(rename = "type")]
+    pub model_type: String,
+    pub registration: String,
+    pub destination_id: String,
+    pub loading: String,
+    pub sample_rate_hz: u32,
+    pub si: Driver,
+    pub settle_blocks: u16,
+    pub volts_peak_per_fs: f64,
+    pub terminal_peak_bound_v: f64,
+    pub limit_mm_one_way: f64,
+    pub error_margin_mm: f64,
+    pub validated_error_mm: f64,
+    pub transition_error_mm: f64,
+    pub calibration_sha256: String,
+    pub coefficient_words: [String; 12],
+}

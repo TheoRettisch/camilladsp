@@ -142,6 +142,8 @@ pub mod filters;
 pub mod mixer;
 /// Validation of processor parameters.
 pub mod processors;
+/// Standalone protection configuration.
+pub mod protection;
 /// The websocket protocol, commands and replies.
 pub mod protocol;
 /// Time unit conversions and wav header handling.

@@ -5,8 +5,10 @@ mod plan;
 mod policy;
 mod tweeter_lf;
 
-pub use excursion::Pack;
-pub use plan::{Geometry, Id, Instance, Parameters, Plan, Revision, Role, Signal, Target};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+pub use camilladsp_schema::protection::{Instance, Pack, Parameters, Role, Signal};
+pub use plan::{DestinationId, Geometry, Plan, PolicyId, Revision, Target};
 pub use tweeter_lf::Measurement;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,17 +68,60 @@ impl Reason {
     }
 }
 
-/// Frame offsets are zero-based for instantaneous faults and exclusive ends
-/// for block policies. Origin identifies the installed plan in this engine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct EngineId(u64);
+
+impl EngineId {
+    fn new() -> Self {
+        // Only used at construction. No data is published by this counter.
+        // Reusing an ID after u64::MAX engine lifetimes would admit stale resets.
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(
+            NEXT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+                .expect("exhausted protection engine identities"),
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PlanOrigin(pub u64);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct FaultGeneration(pub u64);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ObservationAttempt(pub u64);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ObservationGeneration(pub u64);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ResetGeneration(pub u64);
+
+/// A latched trip belongs to one engine lifetime, including across edits
+/// and retirement. Origin and generation are local to that engine. Neither
+/// identifies a session or authorizes a reset. Frame offsets are zero-based
+/// for instantaneous faults and exclusive ends for block policies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Fault {
-    pub generation: u64,
-    pub origin: u64,
+    engine: EngineId,
+    generation: FaultGeneration,
+    origin: PlanOrigin,
     pub reason: Reason,
     pub lane: Option<usize>,
     pub frame: u64,
-    pub policy: Id,
-    pub destination: Id,
+    pub policy: PolicyId,
+    pub destination: DestinationId,
+}
+
+impl Fault {
+    pub fn origin(self) -> PlanOrigin {
+        self.origin
+    }
+
+    pub fn generation(self) -> FaultGeneration {
+        self.generation
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,22 +139,68 @@ pub enum Main {
     Unknown,
 }
 
+/// Read-only snapshot of local evidence for one plan, context and attempt.
+/// Readiness never authorizes playback.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Observation {
-    pub origin: u64,
-    pub context: Context,
-    pub attempt: u64,
-    pub generation: u64,
-    pub reset: u64,
-    pub floor: u64,
-    pub end: u64,
-    pub baseline_end: Option<u64>,
-    pub required_frames: u64,
-    pub main: Main,
-    pub veto: bool,
+    origin: PlanOrigin,
+    context: Context,
+    attempt: ObservationAttempt,
+    generation: ObservationGeneration,
+    reset: ResetGeneration,
+    floor: u64,
+    end: u64,
+    baseline_end: Option<u64>,
+    required_frames: u64,
+    main: Main,
+    veto: bool,
 }
 
 impl Observation {
+    pub fn origin(self) -> PlanOrigin {
+        self.origin
+    }
+
+    pub fn context(self) -> Context {
+        self.context
+    }
+
+    pub fn attempt(self) -> ObservationAttempt {
+        self.attempt
+    }
+
+    pub fn generation(self) -> ObservationGeneration {
+        self.generation
+    }
+
+    pub fn reset(self) -> ResetGeneration {
+        self.reset
+    }
+
+    pub fn floor(self) -> u64 {
+        self.floor
+    }
+
+    pub fn end(self) -> u64 {
+        self.end
+    }
+
+    pub fn baseline_end(self) -> Option<u64> {
+        self.baseline_end
+    }
+
+    pub fn required_frames(self) -> u64 {
+        self.required_frames
+    }
+
+    pub fn main(self) -> Main {
+        self.main
+    }
+
+    pub fn veto(self) -> bool {
+        self.veto
+    }
+
     pub fn healthy_frames(self) -> u64 {
         self.baseline_end.map_or(0, |base| self.end - base)
     }
@@ -119,10 +210,10 @@ impl Observation {
         self.healthy_frames() >= self.required_frames
     }
 
-    fn invalidate(&mut self) {
-        self.generation += 1;
+    fn invalidate(&mut self, floor: u64) {
+        self.generation.0 += 1;
         self.baseline_end = None;
-        self.floor = self.end;
+        self.floor = floor;
     }
 }
 
@@ -155,8 +246,8 @@ struct Rank {
     lane: usize,
     offset: usize,
     kind: usize,
-    policy: Id,
-    destination: Id,
+    policy: PolicyId,
+    destination: DestinationId,
 }
 
 #[derive(Default)]
@@ -196,11 +287,12 @@ impl Hazards {
 
 /// Single-owner detector state. Construction and replacement are off the audio path.
 pub struct SignalEngine {
+    id: EngineId,
     plan: Plan,
     lanes: Vec<Stats>,
     history: Vec<History>,
     filtered: Vec<Option<f64>>,
-    fault_generation: u64,
+    fault_generation: FaultGeneration,
     fault: Option<Fault>,
     observation: Observation,
     settling: bool,
@@ -208,19 +300,24 @@ pub struct SignalEngine {
 
 impl SignalEngine {
     pub fn new(plan: Plan, context: Context) -> Self {
+        Self::with_id(plan, context, EngineId::new())
+    }
+
+    fn with_id(plan: Plan, context: Context, id: EngineId) -> Self {
         let count = plan.destinations.len();
         Self {
+            id,
             lanes: vec![Stats::default(); plan.geometry.lanes],
             history: (0..count).map(|_| History::default()).collect(),
             filtered: vec![None; count],
-            fault_generation: 0,
+            fault_generation: FaultGeneration(0),
             fault: None,
             observation: Observation {
-                origin: 1,
+                origin: PlanOrigin(1),
                 context,
-                attempt: 1,
-                generation: 1,
-                reset: 0,
+                attempt: ObservationAttempt(1),
+                generation: ObservationGeneration(1),
+                reset: ResetGeneration(0),
                 floor: 0,
                 end: 0,
                 baseline_end: None,
@@ -248,8 +345,8 @@ impl SignalEngine {
     /// Start a fresh observation interval without discarding candidate history.
     pub fn begin(&mut self, context: Context) {
         self.observation.context = context;
-        self.observation.attempt += 1;
-        self.observation.invalidate();
+        self.observation.attempt.0 += 1;
+        self.observation.invalidate(self.observation.end);
         self.observation.main = Main::Unknown;
         self.observation.veto = false;
     }
@@ -263,17 +360,22 @@ impl SignalEngine {
             h.filter = Default::default();
         }
         self.settling = self.plan.model_frames > 0;
-        self.observation.invalidate();
+        self.observation.invalidate(self.observation.end);
         self.observation.main = Main::Unknown;
         self.observation.veto = false;
     }
 
+    /// Clear only this engine's exact latched fault, even after a plan edit.
+    /// A mismatch leaves all state untouched. Managed callers must first
+    /// authorize the request against the current owner, engine lifetime,
+    /// stream and installed configuration. Reset never releases a hold.
+    #[must_use]
     pub fn reset(&mut self, expected: Fault) -> bool {
         if self.fault != Some(expected) {
             return false;
         }
         self.fault = None;
-        self.observation.reset += 1;
+        self.observation.reset.0 += 1;
         self.interrupt();
         for h in &mut self.history {
             h.policy = Default::default();
@@ -281,24 +383,35 @@ impl SignalEngine {
         true
     }
 
-    /// A compatible edit preserves accumulated heat, including heat that
-    /// already violates a newly tightened limit.
+    /// Replace a plan on an uninterrupted stream, retaining detector history.
+    /// Identical plans are a no-op. An edit starts a new evidence interval.
+    /// If continuity is uncertain, retire the stream under inhibition and use
+    /// [Self::install_after_retirement] instead.
     pub fn replace(&mut self, plan: Plan) -> crate::Res<()> {
+        if self.plan.geometry == plan.geometry
+            && self.plan.revision == plan.revision
+            && self.plan.parameters() == plan.parameters()
+        {
+            return Ok(());
+        }
         if !self.plan.same_binding(&plan) {
             return Err("incompatible histories require explicit inhibited retirement".into());
         }
-        self.install_after_retirement(plan);
+        self.plan = plan;
+        self.observation.origin.0 += 1;
+        self.observation.required_frames = self.plan.required_frames;
+        self.begin(self.observation.context);
         Ok(())
     }
 
     /// Caller must inhibit and retire the old stream first. Keep the original
     /// fault and migrate compatible loads by name even if indices changed.
     pub fn install_after_retirement(&mut self, plan: Plan) {
-        let mut next = Self::new(plan, self.observation.context);
+        let mut next = Self::with_id(plan, self.observation.context, self.id);
         next.fault_generation = self.fault_generation;
         next.fault = self.fault;
         next.observation = Observation {
-            origin: self.observation.origin + 1,
+            origin: PlanOrigin(self.observation.origin.0 + 1),
             required_frames: next.plan.required_frames,
             ..self.observation
         };
@@ -329,12 +442,13 @@ impl SignalEngine {
         reason: Reason,
         lane: Option<usize>,
         offset: usize,
-        policy: Id,
-        destination: Id,
+        policy: PolicyId,
+        destination: DestinationId,
     ) {
         if self.fault.is_none() {
-            self.fault_generation += 1;
+            self.fault_generation.0 += 1;
             self.fault = Some(Fault {
+                engine: self.id,
                 generation: self.fault_generation,
                 origin: self.observation.origin,
                 reason,
@@ -362,10 +476,12 @@ impl SignalEngine {
                         Reason::Nonfinite,
                         Some(lane),
                         offset,
-                        Id::default(),
-                        Id::default(),
+                        PolicyId::default(),
+                        DestinationId::default(),
                     );
                 } else if self.fault.is_none() && sample.abs() >= self.plan.peak_floor[lane] {
+                    // A finite sample can reach the lane minimum only if at
+                    // least one compiled destination on this lane qualifies.
                     let (policy, dest) = self
                         .plan
                         .destinations
@@ -373,7 +489,7 @@ impl SignalEngine {
                         .filter(|d| d.lane == lane && d.peak.is_some_and(|p| sample.abs() >= p))
                         .map(|d| (d.policies[Reason::Peak as usize], d.id))
                         .min()
-                        .unwrap();
+                        .expect("peak floor must come from a destination on this lane");
                     self.latch(Reason::Peak, Some(lane), offset, policy, dest);
                 }
             }
@@ -381,7 +497,13 @@ impl SignalEngine {
             self.lanes[lane] = stats;
         }
         if !complete {
-            self.latch(Reason::Coverage, None, 0, Id::default(), Id::default());
+            self.latch(
+                Reason::Coverage,
+                None,
+                0,
+                PolicyId::default(),
+                DestinationId::default(),
+            );
         }
         (complete, finite)
     }
@@ -398,8 +520,8 @@ impl SignalEngine {
                         lane,
                         offset: block,
                         kind: 0,
-                        policy: Id::default(),
-                        destination: Id::default(),
+                        policy: PolicyId::default(),
+                        destination: DestinationId::default(),
                     },
                     Reason::Numeric,
                 );
@@ -492,27 +614,26 @@ impl SignalEngine {
             self.interrupt();
             false
         };
-        let end = self.observation.end + block as u64;
-        let obs = &mut self.observation;
-        obs.main = main;
-        obs.veto = veto;
+        // Keep the block start for attribution until the forwarded trajectory
+        // is committed. Readiness includes the candidate being assessed.
+        let mut current = Observation {
+            main,
+            veto,
+            ..self.observation
+        };
+        current.end += block as u64;
         if !observable || veto || self.fault.is_some() {
-            obs.invalidate();
+            current.invalidate(self.observation.end);
         } else {
-            obs.baseline_end.get_or_insert(end);
+            current.baseline_end.get_or_insert(current.end);
         }
-        if self.settling
-            && obs
-                .baseline_end
-                .is_some_and(|base| end - base >= self.plan.model_frames)
-        {
+        if self.settling && current.healthy_frames() >= self.plan.model_frames {
             self.settling = false;
         }
-        let pre = obs.context == Context::PreRelease;
-        let ready = obs
-            .baseline_end
-            .is_some_and(|base| end - base >= obs.required_frames);
-        let masked = held || self.fault.is_some() || self.settling || (pre && !ready);
+        let masked = held
+            || self.fault.is_some()
+            || self.settling
+            || (current.context == Context::PreRelease && !current.ready());
         if finite {
             let mut failures = Hazards::default();
             for (d, h) in self.plan.destinations.iter().zip(&mut self.history) {
@@ -530,10 +651,10 @@ impl SignalEngine {
                     rank.policy,
                     rank.destination,
                 );
-                self.observation.invalidate();
+                current.invalidate(self.observation.end);
             }
         }
-        self.observation.end = end;
+        self.observation = current;
         if masked {
             for lane in samples {
                 lane.fill(0.0);
@@ -578,9 +699,7 @@ mod tests {
 
     pub(super) fn engine(policies: Value, geometry: Geometry, context: Context) -> SignalEngine {
         SignalEngine::new(
-            with_policies(policies)
-                .compile(geometry, Revision::Corrected)
-                .unwrap(),
+            Plan::compile(with_policies(policies), geometry, Revision::Corrected).unwrap(),
             context,
         )
     }
@@ -593,9 +712,7 @@ mod tests {
             (false, 23, f64::MAX, Reason::Numeric, 256),
             (false, 23, 0.0, Reason::Coverage, 0),
         ] {
-            let plan = parameters(split)
-                .compile(GEOMETRY, Revision::Corrected)
-                .unwrap();
+            let plan = Plan::compile(parameters(split), GEOMETRY, Revision::Corrected).unwrap();
             let mut e = SignalEngine::new(plan, Context::Normal);
             let mut a = vec![vec![0.01; 256]; 24];
             a[lane][37] = bad;
@@ -606,7 +723,7 @@ mod tests {
             let output = e.process(&mut a, valid, Main::Observable, false);
             if split || valid != 256 {
                 assert_eq!(output, Output::Discard);
-                assert_eq!(e.observation().end, 0);
+                assert_eq!(e.observation().end(), 0);
             } else {
                 assert_eq!(output, Output::Silence);
                 assert!(a.iter().flatten().all(|&x| x == 0.0));
@@ -791,9 +908,12 @@ mod tests {
         for revision in [Revision::Historical, Revision::Corrected] {
             let corrected = revision == Revision::Corrected;
             cases(|name, rate, policies, lane, pre, input| {
-                let plan = with_policies(policies)
-                    .compile(Geometry { rate, ..GEOMETRY }, revision)
-                    .unwrap();
+                let plan = Plan::compile(
+                    with_policies(policies),
+                    Geometry { rate, ..GEOMETRY },
+                    revision,
+                )
+                .unwrap();
                 let mut e = SignalEngine::new(
                     plan,
                     if pre {
@@ -807,8 +927,8 @@ mod tests {
                 for samples in input.chunks_exact(256) {
                     a[lane].copy_from_slice(samples);
                     let output = e.process(&mut a, 256, Main::Observable, pre);
-                    if e.observation().veto {
-                        veto.get_or_insert(e.observation().end);
+                    if e.observation().veto() {
+                        veto.get_or_insert(e.observation().end());
                     }
                     if pre || e.fault().is_some() {
                         assert_eq!(output, Output::Silence);
@@ -935,7 +1055,7 @@ mod tests {
         let normal = e.observation();
         assert!(normal.ready());
         e.begin(Context::PreRelease);
-        assert!(e.observation().attempt > normal.attempt && !e.observation().ready());
+        assert!(e.observation().attempt() > normal.attempt() && !e.observation().ready());
         let overload = 10f64.powf((-20.0 + 0.01) / 20.0);
         for _ in 0..=n {
             a[0].fill(overload);
@@ -943,7 +1063,7 @@ mod tests {
                 e.process(&mut a, 256, Main::Observable, true),
                 Output::Silence
             );
-            assert!(e.observation().veto && !e.observation().ready());
+            assert!(e.observation().veto() && !e.observation().ready());
         }
         assert!(e.fault().is_none());
         assert_eq!(
@@ -951,6 +1071,24 @@ mod tests {
             Output::Silence
         );
         assert_eq!(e.observation().healthy_frames(), 0);
+        for i in 1..=n {
+            a[0].fill(0.001);
+            let output = e.process(&mut a, 256, Main::Observable, false);
+            assert_eq!(
+                output,
+                if i == n {
+                    Output::Candidate
+                } else {
+                    Output::Silence
+                }
+            );
+            assert_eq!(e.observation().ready(), output == Output::Candidate);
+        }
+        e.begin(Context::PreRelease);
+        assert_eq!(
+            e.process(&mut a, 256, Main::Observable, true),
+            Output::Silence
+        );
         for main in [Main::Muted, Main::Opening, Main::Unknown, Main::Observable] {
             for i in 1..=n {
                 a[0].fill(0.001);
@@ -968,25 +1106,93 @@ mod tests {
             }
             // The very block requested for forwarding can still veto.
             assert_eq!(e.process(&mut a, 256, main, false), Output::Silence);
-            assert_eq!(e.observation().veto, main == Main::Observable);
+            assert_eq!(e.observation().veto(), main == Main::Observable);
             assert_eq!(
                 e.process(&mut a, 256, Main::Observable, true),
                 Output::Silence
             );
             let restored = e.observation();
-            assert!(restored.generation > previous.generation && !restored.veto);
-            assert_eq!(restored.baseline_end, Some(restored.end));
+            assert!(restored.generation() > previous.generation() && !restored.veto());
+            assert_eq!(restored.baseline_end(), Some(restored.end()));
         }
+    }
+
+    #[test]
+    fn continuous_edits_preserve_persistence_and_reject_lost_coverage() {
+        let plan = |peak: f64, rms: Option<f64>| {
+            let mut policies = json!({
+                "peak":{"kind":"peak","targets":["tw_l"],"limit_dbfs":peak}
+            });
+            if let Some(db) = rms {
+                policies["rms"] =
+                    json!({"kind":"rms","targets":["tw_l"],"limit_dbfs":db,"hold_s":0.01});
+            }
+            Plan::compile(with_policies(policies), GEOMETRY, Revision::Corrected).unwrap()
+        };
+        let mut a = vec![vec![0.4; 256]; 24];
+        let mut e = SignalEngine::new(plan(-3.0, Some(-12.0)), Context::Normal);
+        let mut process = |e: &mut SignalEngine| {
+            a[0].fill(0.4);
+            e.process(&mut a, 256, Main::Observable, false)
+        };
+        assert_eq!(process(&mut e), Output::Candidate);
+        let before = e.observation();
+        e.replace(plan(-3.0, Some(-12.0))).unwrap();
+        assert_eq!(e.observation(), before);
+        assert_eq!(process(&mut e), Output::Silence);
+        let first = e.fault().unwrap();
+        assert_eq!((first.reason, first.frame), (Reason::Rms, 512));
+        assert!(e.reset(first));
+
+        assert_eq!(process(&mut e), Output::Candidate);
+        e.install_after_retirement(plan(-3.0, Some(-12.0)));
+        assert_eq!(process(&mut e), Output::Candidate);
+        let before = e.observation();
+        assert!(e.replace(plan(-3.0, None)).is_err());
+        assert!(e.replace(plan(-3.0, Some(-15.0))).is_err());
+        assert_eq!(e.observation(), before);
+        e.replace(plan(-4.0, Some(-12.0))).unwrap();
+        assert_ne!(e.observation().origin(), before.origin());
+        assert_eq!(e.observation().baseline_end(), None);
+        assert_eq!(process(&mut e), Output::Silence);
+        let second = e.fault().unwrap();
+        assert_eq!((second.reason, second.frame), (Reason::Rms, 1280));
+    }
+
+    #[test]
+    fn reset_rejects_a_matching_fault_from_another_engine() {
+        let tripped = |db: f64| {
+            let mut e = engine(
+                json!({"p":{"kind":"peak","targets":["tw_l"],"limit_dbfs":db}}),
+                GEOMETRY,
+                Context::Normal,
+            );
+            let mut a = vec![vec![1.0; 256]; 24];
+            assert_eq!(
+                e.process(&mut a, 256, Main::Observable, false),
+                Output::Silence
+            );
+            e
+        };
+        let stale = tripped(-3.0).fault().unwrap();
+        let mut current = tripped(-6.0);
+        let fault = current.fault().unwrap();
+        assert!(!current.reset(stale));
+        assert_eq!(current.fault(), Some(fault));
+        assert!(current.reset(fault));
     }
 
     #[test]
     fn heat_survives_mask_pause_and_edits_and_fault_survives_retirement() {
         let plan = |db: f64, tau: f64| {
-            with_policies(json!({
-                "s":{"kind":"short_power","targets":["tw_l"],"limit_dbfs":db,"tau_s":tau},
-                "l":{"kind":"long_power","targets":["tw_l"],"limit_dbfs":-40.0,"tau_s":10.0}
-            }))
-            .compile(GEOMETRY, Revision::Corrected)
+            Plan::compile(
+                with_policies(json!({
+                    "s":{"kind":"short_power","targets":["tw_l"],"limit_dbfs":db,"tau_s":tau},
+                    "l":{"kind":"long_power","targets":["tw_l"],"limit_dbfs":-40.0,"tau_s":10.0}
+                })),
+                GEOMETRY,
+                Revision::Corrected,
+            )
             .unwrap()
         };
         let mut e = SignalEngine::new(plan(-3.0, 0.01), Context::PreRelease);
@@ -1011,8 +1217,8 @@ mod tests {
         );
         let first = e.fault().unwrap();
         assert_eq!(
-            (first.origin, first.reason, first.frame),
-            (e.observation().origin, Reason::ShortPower, 1280)
+            (first.origin(), first.reason, first.frame),
+            (e.observation().origin(), Reason::ShortPower, 1280)
         );
         a[0].fill(0.4);
         assert_eq!(
@@ -1025,12 +1231,15 @@ mod tests {
         // Move the load to a new history index without losing its compatible accumulator.
         let mut edited = plan(-30.0, 0.02).parameters().clone();
         edited.destinations.insert("another".into(), "bass".into());
-        e.install_after_retirement(edited.compile(GEOMETRY, Revision::Corrected).unwrap());
+        e.install_after_retirement(Plan::compile(edited, GEOMETRY, Revision::Corrected).unwrap());
         assert_eq!(heat(&e), (0.0, long));
         assert_eq!(e.fault(), Some(first));
         assert!(e.reset(first));
         assert_eq!(heat(&e), (0.0, 0.0));
-        assert_eq!((e.observation().reset, e.observation().floor), (1, 1536));
+        assert_eq!(
+            (e.observation().reset(), e.observation().floor()),
+            (ResetGeneration(1), 1536)
+        );
         a[0].fill(0.4);
         assert_eq!(
             e.process(&mut a, 256, Main::Observable, false),
@@ -1038,8 +1247,12 @@ mod tests {
         );
         let second = e.fault().unwrap();
         assert_eq!(
-            (second.generation, second.origin, second.frame),
-            (first.generation + 1, first.origin + 2, 1792)
+            (second.generation(), second.origin(), second.frame),
+            (
+                FaultGeneration(first.generation().0 + 1),
+                PlanOrigin(first.origin().0 + 2),
+                1792
+            )
         );
         assert!(!e.reset(first));
         assert_eq!(e.fault(), Some(second));

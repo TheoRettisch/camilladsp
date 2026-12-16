@@ -1,43 +1,6 @@
 //! Sealed single-driver voltage-to-displacement estimate. Compilation is off-thread.
-use super::{Reason, lifted, plan::Id};
+use super::{Pack, Reason, lifted};
 use crate::Res;
-use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Driver {
-    re_ohm: f64,
-    le_h: f64,
-    bl_n_per_a: f64,
-    mms_kg: f64,
-    rms_ns_per_m: f64,
-    cms_m_per_n: f64,
-    sd_m2: f64,
-    vb_m3: f64,
-    rho_kg_per_m3: f64,
-    c_m_per_s: f64,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Pack {
-    #[serde(rename = "type")]
-    model_type: String,
-    registration: String,
-    destination_id: String,
-    loading: String,
-    sample_rate_hz: u32,
-    si: Driver,
-    pub(super) settle_blocks: u16,
-    volts_peak_per_fs: f64,
-    terminal_peak_bound_v: f64,
-    limit_mm_one_way: f64,
-    error_margin_mm: f64,
-    validated_error_mm: f64,
-    transition_error_mm: f64,
-    calibration_sha256: String,
-    coefficient_words: [String; 12],
-}
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Model {
@@ -51,18 +14,17 @@ pub(super) struct Model {
     margin_mm: f64,
 }
 
-impl Pack {
-    pub(super) fn compile(&self, dest: &str, sample_rate: usize, block: usize) -> Res<Model> {
-        let s = &self.si;
-        if self.model_type != "sealed_linear_v1"
-            || self.loading != "sealed_independent_single_coil"
-            || !matches!(self.registration.as_str(), "physical" | "synthetic")
-            || self.sample_rate_hz as usize != sample_rate
-            || self.destination_id != dest
-            || !Id::valid(dest)
-            || self.settle_blocks == 0
-            || self.calibration_sha256.len() != 64
-            || !self
+impl Model {
+    pub(super) fn compile(pack: &Pack, dest: &str, sample_rate: usize, block: usize) -> Res<Model> {
+        let s = &pack.si;
+        if pack.model_type != "sealed_linear_v1"
+            || pack.loading != "sealed_independent_single_coil"
+            || !matches!(pack.registration.as_str(), "physical" | "synthetic")
+            || pack.sample_rate_hz as usize != sample_rate
+            || pack.destination_id != dest
+            || pack.settle_blocks == 0
+            || pack.calibration_sha256.len() != 64
+            || !pack
                 .calibration_sha256
                 .bytes()
                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
@@ -77,19 +39,19 @@ impl Pack {
                 s.vb_m3,
                 s.rho_kg_per_m3,
                 s.c_m_per_s,
-                self.volts_peak_per_fs,
-                self.terminal_peak_bound_v,
-                self.limit_mm_one_way,
-                self.error_margin_mm,
+                pack.volts_peak_per_fs,
+                pack.terminal_peak_bound_v,
+                pack.limit_mm_one_way,
+                pack.error_margin_mm,
             ]
             .iter()
             .all(|x| x.is_finite() && *x > 0.)
-            || s.sd_m2 * (self.limit_mm_one_way / 1000.) >= s.vb_m3
-            || !self.transition_error_mm.is_finite()
-            || !(self.validated_error_mm >= 0.
-                && self.transition_error_mm >= 0.
-                && self.validated_error_mm < self.error_margin_mm
-                && self.error_margin_mm < self.limit_mm_one_way)
+            || s.sd_m2 * (pack.limit_mm_one_way / 1000.) >= s.vb_m3
+            || !pack.transition_error_mm.is_finite()
+            || !(pack.validated_error_mm >= 0.
+                && pack.transition_error_mm >= 0.
+                && pack.validated_error_mm < pack.error_margin_mm
+                && pack.error_margin_mm < pack.limit_mm_one_way)
         {
             return Err("invalid sealed excursion pack".into());
         }
@@ -117,7 +79,7 @@ impl Pack {
             std::array::from_fn(|i| std::array::from_fn(|j| 2. * cols[j][i] - f64::from(i == j)));
         let input = solve(t / s.le_h, 0., 0.);
         let mut admitted = [0.; 12];
-        for (index, word) in self.coefficient_words.iter().enumerate() {
+        for (index, word) in pack.coefficient_words.iter().enumerate() {
             if word.len() != 16
                 || !word
                     .bytes()
@@ -145,16 +107,16 @@ impl Pack {
         let tail = history_tail(
             matrix,
             input,
-            usize::from(self.settle_blocks)
+            usize::from(pack.settle_blocks)
                 .checked_mul(block)
                 .ok_or("excursion settling overflow")?,
         )
         .ok_or("unverified excursion poles or settling")?;
-        let budget = ((2. * self.terminal_peak_bound_v * tail).next_up()
-            + self.transition_error_mm)
+        let budget = ((2. * pack.terminal_peak_bound_v * tail).next_up()
+            + pack.transition_error_mm)
             .next_up()
-            + self.validated_error_mm;
-        if !budget.is_finite() || budget.next_up() > self.error_margin_mm {
+            + pack.validated_error_mm;
+        if !budget.is_finite() || budget.next_up() > pack.error_margin_mm {
             return Err("insufficient excursion settling/error budget".into());
         }
         // Each row has three state products and one product of a voltage pair.
@@ -169,10 +131,10 @@ impl Pack {
             lifted_state_limit,
             matrix,
             input,
-            gain: self.volts_peak_per_fs,
-            voltage_limit: self.terminal_peak_bound_v,
-            limit_mm: self.limit_mm_one_way,
-            margin_mm: self.error_margin_mm,
+            gain: pack.volts_peak_per_fs,
+            voltage_limit: pack.terminal_peak_bound_v,
+            limit_mm: pack.limit_mm_one_way,
+            margin_mm: pack.error_margin_mm,
         })
     }
 }
@@ -422,7 +384,7 @@ impl Model {
 pub(super) mod tests {
     use super::*;
     use crate::protection::{
-        Context, Geometry, Main, Output, Revision,
+        Context, Geometry, Instance, Main, Output, Plan, Revision,
         tests::{GEOMETRY, engine, with_policies},
     };
     use serde_json::{Value, json};
@@ -431,7 +393,7 @@ pub(super) mod tests {
     fn preview_uses_its_own_previous_voltage_even_with_identical_state() {
         let pack: Pack =
             serde_json::from_str(include_str!("../../testdata/excursion-model.json")).unwrap();
-        let mut model = pack.compile(&pack.destination_id, 48_000, 256).unwrap();
+        let mut model = Model::compile(&pack, &pack.destination_id, 48_000, 256).unwrap();
         let mut history = History::default();
         history.forwarded.previous = 1.0;
         model.limit_mm = 1000.0 * model.input[2].abs() + model.margin_mm;
@@ -527,6 +489,19 @@ pub(super) mod tests {
         // separately, including the first forwarded block and a return to hold.
         let mut actual = Reference::default();
         for i in 0..754 {
+            if i == 752 {
+                // Both trajectories are live and differ after two forwarded blocks.
+                let mut edited = e.plan().parameters().clone();
+                edited.policies.insert(
+                    "peak".into(),
+                    Instance::Peak {
+                        targets: vec!["tw_l".into()],
+                        limit_dbfs: -3.0,
+                    },
+                );
+                e.replace(Plan::compile(edited, g, Revision::Corrected).unwrap())
+                    .unwrap();
+            }
             for (j, x) in a[4].iter_mut().enumerate() {
                 let n = (128 * i + j) as f64;
                 *x = 0.99 * (n / 48000.0).min(1.0) * (std::f64::consts::TAU * n / 600.0).cos();
@@ -577,9 +552,7 @@ pub(super) mod tests {
             let mut m = pack();
             *m.pointer_mut(path).unwrap() = value;
             assert!(
-                with_policies(policy(m))
-                    .compile(GEOMETRY, Revision::Corrected)
-                    .is_err(),
+                Plan::compile(with_policies(policy(m)), GEOMETRY, Revision::Corrected).is_err(),
                 "{path}"
             );
         }
@@ -587,11 +560,7 @@ pub(super) mod tests {
             block: 2,
             ..GEOMETRY
         };
-        assert!(
-            with_policies(policy(pack()))
-                .compile(g, Revision::Corrected)
-                .is_err()
-        );
+        assert!(Plan::compile(with_policies(policy(pack())), g, Revision::Corrected).is_err());
     }
     #[test]
     fn tiny_gain_preserves_the_first_excursion_crossing() {

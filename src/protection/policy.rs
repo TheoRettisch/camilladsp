@@ -278,7 +278,7 @@ impl Policy {
 mod tests {
     use super::*;
     use crate::protection::{
-        Context, Geometry, Main, Output, Revision,
+        Context, Geometry, Main, Output, Plan, Revision,
         tests::{GEOMETRY, engine, with_policies},
     };
     use serde_json::json;
@@ -291,11 +291,14 @@ mod tests {
             lanes: 6,
         };
         for version in [Revision::Historical, Revision::Corrected] {
-            let plan = with_policies(json!({
-                "s":{"kind":"short_power","targets":["tw_l"],"limit_dbfs":-10.0,"tau_s":0.1},
-                "l":{"kind":"long_power","targets":["tw_l"],"limit_dbfs":-20.0,"tau_s":10.0}
-            }))
-            .compile(g, version)
+            let plan = Plan::compile(
+                with_policies(json!({
+                    "s":{"kind":"short_power","targets":["tw_l"],"limit_dbfs":-10.0,"tau_s":0.1},
+                    "l":{"kind":"long_power","targets":["tw_l"],"limit_dbfs":-20.0,"tau_s":10.0}
+                })),
+                g,
+                version,
+            )
             .unwrap();
             assert_eq!(plan.required_frames(), 152 * 127);
             let mut p = plan.destinations[4].policy;
@@ -323,11 +326,14 @@ mod tests {
 
     #[test]
     fn incoming_heat_can_be_the_maximum_for_a_late_pulse() {
-        let p = with_policies(json!({
-            "s":{"kind":"short_power","targets":["tw_l"],"limit_dbfs":-6.0,"tau_s":0.002},
-            "l":{"kind":"long_power","targets":["tw_l"],"limit_dbfs":-20.0,"tau_s":0.005}
-        }))
-        .compile(GEOMETRY, Revision::Corrected)
+        let p = Plan::compile(
+            with_policies(json!({
+                "s":{"kind":"short_power","targets":["tw_l"],"limit_dbfs":-6.0,"tau_s":0.002},
+                "l":{"kind":"long_power","targets":["tw_l"],"limit_dbfs":-20.0,"tau_s":0.005}
+            })),
+            GEOMETRY,
+            Revision::Corrected,
+        )
         .unwrap();
         let mut policy = p.destinations[4].policy;
         let decay = (-1.0_f64 / 240.0).exp();

@@ -20,12 +20,16 @@ impl Measurement {
     pub(super) fn compile(hp: f64, geometry: Geometry, energy: u8, hold: u8) -> Res<Self> {
         let corner_hz = hp / 3.0;
         if !(600.0..=12000.0).contains(&hp) || hp >= geometry.rate as f64 / 2.0 {
-            return Err("unsupported tweeter high-pass frequency".into());
+            return Err(
+                "'expected_highpass_hz' must be between 600 and 12000 Hz and below Nyquist".into(),
+            );
         }
         // Each filtered block mean is at most MAX / block. Leave headroom
         // for the two bounded sums even at the smallest admitted block.
         if usize::from(energy.max(hold)) >= geometry.block {
-            return Err("insufficient LF accumulator headroom".into());
+            return Err(
+                "'energy_blocks' and 'hold_blocks' must be smaller than the block length".into(),
+            );
         }
         let coefficients = BiquadCoefficients::from_config(
             geometry.rate,
@@ -292,7 +296,7 @@ impl TweeterLf {
 pub(super) mod tests {
     use super::*;
     use crate::protection::{
-        Context, Main, Output,
+        Context, Main, Output, Plan,
         tests::{GEOMETRY, engine, with_policies},
     };
     use num_complex::Complex64;
@@ -409,7 +413,7 @@ pub(super) mod tests {
                 e.process(&mut a, 32, Main::Observable, false),
                 Output::Silence
             );
-            assert_eq!(e.observation().veto, above);
+            assert_eq!(e.observation().veto(), above);
             assert_eq!(e.fault().is_some(), above);
             assert!(!e.observation().ready());
         }
@@ -482,9 +486,12 @@ pub(super) mod tests {
                 ..GEOMETRY
             };
             assert!(
-                with_policies(json!({"lf":lf(600.0,8,6)}))
-                    .compile(g, Revision::Corrected)
-                    .is_err()
+                Plan::compile(
+                    with_policies(json!({"lf":lf(600.0,8,6)})),
+                    g,
+                    Revision::Corrected
+                )
+                .is_err()
             );
         }
     }
@@ -502,7 +509,7 @@ pub(super) mod tests {
             p.destinations.insert(id.into(), "high_l".into());
         }
         let mut e = crate::protection::SignalEngine::new(
-            p.compile(GEOMETRY, Revision::Corrected).unwrap(),
+            Plan::compile(p, GEOMETRY, Revision::Corrected).unwrap(),
             Context::PreRelease,
         );
         let mut a = vec![vec![0.0; 256]; 24];
@@ -514,7 +521,7 @@ pub(super) mod tests {
                 *x = 0.1 * (TAU * 1500.0 * i as f64 / 48000.0).sin();
             }
             assert_eq!(e.process(&mut a, 256, Main::Opening, true), Output::Silence);
-            assert!(e.observation().veto);
+            assert!(e.observation().veto());
             assert_eq!(e.fault().is_some(), b == 4);
         }
         let t = e.fault().unwrap();
