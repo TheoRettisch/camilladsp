@@ -132,6 +132,8 @@ pub mod pipewire_backend;
 pub mod processing;
 /// Audio processor implementations and the [`processors::Processor`] trait.
 pub mod processors;
+/// Standalone protection of final candidate samples.
+pub mod protection;
 /// Signal-level event notifications for WebSocket subscribers.
 pub mod signal_monitor;
 /// FFT-based spectrum analysis and the audio ring buffer.
