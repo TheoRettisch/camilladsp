@@ -82,6 +82,12 @@ Watchdog SHALL expire guarded processing and hardware consumption independently 
 
 Only Watchdog SHALL authorize managed HOLD, OBSERVE, OPEN and RESET after its independent checks. Require current session, stream, reset, hold, attempt, fault, control and observation revisions. Distinguish queued from applied or rejected by durable correlated receipts. Enforce caller-supplied absolute validity at application, with current hazards first. No command SHALL release hardware, change user controls, clear Watchdog’s latch or attest cooldown.
 
+#### Scenario: Manual request precedes cooling eligibility
+- **WHEN** cooling blocks recovery of an acknowledged incident
+- **THEN** Watchdog alone retains one pending request without submitting RESET or earning credit
+- **AND** a new fault, interrupted recovery or service replacement cancels the request
+- **AND** submission after revalidation retains the original command bounds and requires fresh proof
+
 #### Scenario: Reset races a newer trip
 - **WHEN** a stale reset addressed to an earlier trip arrives or current assessment immediately discovers another hazard
 - **THEN** the newer fault remains latched or retrips at the current boundary, and the receipt/evidence cannot be used as healthy opening authorization

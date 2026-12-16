@@ -32,8 +32,17 @@ Work in the prepared `camilladsp-protected` checkout at the pinned upstream Cami
 - [x] 3.6 Extract durable fault/history state and local observation evidence (not system admission); exercise baseline, required effective frame count, transient veto generation, compatible edits, incompatible retirement, reset/new fault and mute/ramp visibility against reference behavior. Ensure observations run without RPC/owner connection.
 - [x] 3.7 Reuse existing test modules for common in-memory detector replay and document parity outcomes by detector, version, geometry, decisive frame and attribution. Score `8142520` separately from the `94de654` power and LF fixes. Retain the pulse-position, terminal heat and fluctuating LF regressions. Return unresolved differences for owner review. Verify unchanged healthy candidate samples and preserved detector behavior on identical reference final candidates; record intentional interface-level differences and any unported regression. Keep v4/v5 full-graph arithmetic differences separate from this detector parity evidence. Demonstrate standalone engine operation with no real device or external service.
 
+- [x] 3.8 Select corrected power and LF for integration. Preserve complete simultaneous trips,
+  primary attribution, ordered recurrence and recovery discontinuities. Verify exact reset,
+  retained powers, competing trips and fresh qualification.
+- [x] 3.9 Apply verified shutdown intervals once. Separate held previews from exposure and check
+  the strict recovery threshold on all power-tripped speakers with power-enabled replays.
+- [x] 3.10 Transfer compatible absolute powers across rate changes and model same-boot restoration
+  from complete predecessor evidence. Reject missing or incompatible history and restart settling.
+
 [Standalone results and replay](standalone.md#detector-comparison) · Both versions match their own
-references. Production selection remains open for central review.
+references. [D03](/home/ozie/carmilla/CamillaWatchdog/openspec/changes/native-integration-decisions.md#camilladsp-detector-versions)
+selects corrected power and LF for integration. WP1 and 2.6 remain blocked.
 
 ## 4. Integrate optional protection into ordinary CamillaDSP
 

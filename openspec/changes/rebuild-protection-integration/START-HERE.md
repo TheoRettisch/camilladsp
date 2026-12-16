@@ -1,4 +1,11 @@
-# CamillaDSP 2 of 2 · Implement the standalone v5 signal engine
+# Standalone v5 signal engine
+
+The [recovery follow-up](/home/ozie/carmilla/CamillaWatchdog/openspec/deferred/native-protection-integration-planning/phase-1/dsp-recovery-reconciliation.md)
+supersedes the original assignment below for recovery and detector selection. See
+[section 3](tasks.md#3-rebuild-the-standalone-signal-engine) and the [return](standalone.md#recovery-reconciliation).
+Keep section 2 and sections 4 onward open.
+
+## Original assignment
 
 16 December 2026 · Independent implementation · WSL, device-free
 
@@ -81,8 +88,9 @@ git diff 8142520 94de654 -- src/protection.rs src/protection/{plan,policy,tweete
 
 Both detector revisions use exactly these four fixtures. Keep the v4 YAML as replay data until
 adapted. The [detector notes](references/PROTECTION_DETECTORS.md) describe the later revision.
-The first five files are byte-identical to `94de654`. The last two hashes identify Watchdog inputs
-before adaptation.
+The first five hashes record the original byte-identical transfers from `94de654`.
+The detector notes now distinguish archived and v5 reset behavior. The last two hashes identify
+Watchdog inputs before adaptation.
 
 ```text
 facf285c1d1f91ee34b817ed5b53091def63d853ba67b6ec575495e47d341cff  testdata/protection-parity.yml
@@ -103,5 +111,6 @@ The [design](design.md#context) matches the Buildroot recipe and signed-image re
 Task 1.1 remains partially open for retained image verification. The checked local bundles
 have different identities from H4/M2. Leave that check with the image owner if
 the retained files are unavailable. No target access is needed for standalone work.
-Baseline builds, tests, reuse assessment and implementation await prompt 2.
-Keep disputed detector versions and production agreement 2.6 open for owner review.
+See the [original results](standalone.md#detector-comparison) and the
+[recovery follow-up](standalone.md#recovery-reconciliation) for completed work.
+The corrected power and LF algorithms are selected. Production agreement 2.6 remains open.

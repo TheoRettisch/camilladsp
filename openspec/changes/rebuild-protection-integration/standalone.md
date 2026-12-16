@@ -141,7 +141,7 @@ grep -c '^TRACE ' "$scratch/trace-v5"
 )
 ```
 
-## Final checks
+## Original standalone checks
 
 Run in order from the worktree root.
 
@@ -165,7 +165,9 @@ without changing the real pipeline or exercising a physical output.
 
 The standalone configuration types and inventory checks live in
 `camilladsp_schema::protection`. The engine prepares the numerical models and owns all detector
-state. Call `Plan::compile(parameters, geometry, revision)`, then `SignalEngine::new(plan, context)`.
+state. Call `Plan::compile(parameters, geometry, calibration)`, then `SignalEngine::new(plan, context)`.
+Supply a stable `CalibrationId` for the calibrated output scales. Changing any scale must change
+the ID. This conservative identity covers the full set of loads.
 The v4 fixtures supply only signals, destinations and policies. Neither a graph nor a routing
 digest is required. `Plan::targets()` reports resolved policy IDs, versions, raw observation
 contributions and whole-block frames. Divide by the effective rate for seconds. A 2 s hold at
@@ -185,22 +187,47 @@ including both excursion trajectories. Geometry, revision and bindings must matc
 may change and peak coverage may be added. Power limits may change with unchanged power steps.
 Other stateful policies must retain their definitions. Rejected edits leave the engine untouched.
 
-When continuity cannot be established or an edit is incompatible, inhibit and retire the old
-stream before calling `install_after_retirement`. This restarts consecutive histories and settling
-even for the same plan. Only matched loads with compatible power steps migrate their heat.
-The runtime must independently reject loss of required protection or managed hold on a live run.
+Before retiring a stream, use `check_transfer` to reject a changed calibration, algorithm,
+speaker mapping, power inventory or time constant. Under inhibition, `install_after_retirement`
+rechecks compatibility and carries absolute power once by destination ID. The new plan supplies
+the steps and limits. Check incoming power before the first block or candidate-free decay.
+Restart all consecutive histories and settling even at the same rate.
+A replacement engine consumes a `snapshot` via `restore` against the independently retained
+final `boundary`. Each load must match the completed prefix, with its original rate, limit and
+time constant. A failed restore gives no engine.
+This move-only in-memory model assumes one boot. Real process, boot, stream and publication
+identity, proof of the last completed assessment and exclusion of unverified output remain open.
 
-The original fault survives both paths. Plan origins and generations are local to one engine.
-`reset` accepts only its exact latched fault, including a private engine identity that distinguishes
-reconstructed engines within this process. The managed caller must also bind each authorized reset
-to the current owner, engine lifetime, stream and installed configuration. A successful reset
-leaves managed output held.
+`fault` retains first attribution. `incident` exposes the complete outstanding set, with first
+and latest occurrences grouped by assessment generation. Copy it off the audio path. Verified
+persistence preserves the generation. A fresh crossing, including within a block, advances it.
+Masking or interruption invalidates the continuity revision without proving clearance. Coverage
+and numerical failures leave completeness unproved and block reset. `reset_eligible` checks
+completeness and the power margin. `reset` rechecks both and compares the entire incident including
+engine identity and continuity. Success advances reset and floor once and restarts the baseline,
+consecutive histories and model settling. The caller retains hold, supplies the simultaneous
+candidate for assessment and owns all external prerequisites. No command waits here. Runtime
+integration must bind reset to the current owner, stream and installed configuration and reject
+loss of required protection or managed hold.
+
+Use `bind_recovery` with the external source and attempt before taking a cooling boundary.
+Supply the same identities and that exact prefix, including the prior credited end, in `VerifiedOff`.
+Start only after all possible drive. Use `cool` without candidates, or `preview` for an interval
+covering one complete held block. Split the proof at candidate boundaries. Both operations consume
+their prefix and reject overlap. Distinct estimates decay by `exp(−seconds / normal_tau)`.
+A preview advances the candidate trajectory and earns no credit. When drive becomes possible,
+check both trajectories until interruption or reset. An unproved preview remains held and can
+charge exposure. The caller must report any missing span via `interrupt` and establish interval
+coverage externally. No local timestamp can establish absence of drive.
 
 ### Technical limits and arithmetic
 
 - Nonzero rate representable by a model's u32, at most 4,096 lanes, 1,024 loads and nine policies
-  per load. These separate scratch and state budgets keep lane statistics below 256 KiB and
-  window/model histories below 2 MiB. Bound the product of block size and channel/load count by
+  per load. Reserve at most `14 × destinations + 2 × lanes + 1` incident entries, including
+  numerical failures and coverage. Fold ordered crossings into fixed state per detector. A peak
+  hit can require an extra scan per destination. Power tracks at most two trajectories per
+  detector and decay costs one exponential per enabled estimate per interval. Allocate snapshots
+  and acknowledgement copies outside processing. Bound the product of block size and lane/load count by
   `block × (lanes + destinations) ≤ 2²⁰` before allocating. Each target has a fixed number of
   passes. No resize, map lookup, reader, lock or I/O in processing. The engine always takes f64,
   including when testing the ordinary f32 build. No f32 graph adapter was added.
@@ -260,9 +287,10 @@ All 66 matched within their revision. There is no cross-version equivalence clai
 | Model domain, v1 | no pack | 37 / 37 | 4 / sub_b / x |
 | Excursion from held zeros, v1 | no pack | 96,236 / 96,236 | 4 / sub_a / x |
 
-**First differences for owner review.** No production version selected. `Historical` uses
-`8142520` for all policies. `Corrected` uses `94de654` for both powers and LF. There is no
-implicit default. Recommend the corrected set for review because of the following misses.
+**First differences and selection.** Keep `Historical` (`8142520`) for replay only.
+[D03](/home/ozie/carmilla/CamillaWatchdog/openspec/changes/native-integration-decisions.md#camilladsp-detector-versions)
+selects `Corrected` (`94de654`) for both powers and LF in the public compiler. Other detector
+versions and all thresholds are unchanged.
 
 - The smallest pulse in the reviewed cold 5 ms, −20 dBFS, 0.9 FS example is three samples.
   Move [+0.9, −0.9, +0.9] between offsets 0 and 253, leaving the other 253 samples zero.
@@ -280,6 +308,72 @@ implicit default. Recommend the corrected set for review because of the followin
   old ARM/receipt/wire tests and physical terminal-enable timing remain separate. The old
   crossover/misrouting and delayed physical enable scenarios were run in the archives only.
 
-The next DSP step is section 4's opt-in schema and final-candidate boundary after central review.
-Keep the detector version decision, image custody and section 2.6 agreements separate. No
-runtime hooks, protected backend capability, qualification or deployment are part of this review.
+## Recovery reconciliation
+
+16 December 2026 · DSP `c83faf027f47324f33ac94642b5891b0f089d822` plus this change on
+`camilladsp-protected`. The only initial difference was an unstaged AGENTS.md edit, preserved.
+[Central working copies](/home/ozie/carmilla/CamillaWatchdog/openspec/changes/native-integration-decisions.md#speaker-power-history-on-guarded-reset)
+advanced from `f0831721f2a22285abb1f2dd98821fc9133993a0` to
+`b037a32e05b523eaff70430da52c5fb730367648` during verification.
+The [consolidated contract](/home/ozie/carmilla/CamillaWatchdog/openspec/changes/native-wp0-contract.md#dsp-incident-and-power-history)
+now binds cooling to the source, attempt, assessment and prior credited end.
+The reviewed SHA-256 values follow.
+
+```text
+0bffa233aff09361510e3896c1b5ac4ca4aa548b08ad69f04968a3c88aa7c06c  native-integration-decisions.md
+cccde50de4f0ef8f20203b2fc282f839ae2a127bebf9ef5c9d5920e94906b1fd  native-wp0-contract.md
+1f5ce9dd9f41e0b236cd5eec58190e39c88a63582c58151e593702232c38d179  native-wp0-replays.md
+```
+
+[Recovery cases](/home/ozie/carmilla/CamillaWatchdog/openspec/changes/native-wp0-replays.md#speaker-power-history-on-guarded-reset)
+use power-enabled synthetic policies, 24 lanes and 256 frames. The comparison profiles enable
+peak and frozen checks only. The table gives expected and observed digital behavior.
+
+| Case | Expected | Observed |
+| --- | --- | --- |
+| Tweeter peak | Preserve both powers on both loads. Woofer at 85% adds no wait. | Reset once, woofer short tripped on the next block at frame 512. |
+| Mixed assessment | Peak primary at frame 7, RMS, both powers and shared-lane excursion among seven violations. | All seven retained. Partial request rejected. After cooling, one reset, zero-credit baseline and 96,000 held frames to readiness. |
+| Recovery margin | Short at 55%, long at 82% or 60% blocks. Unrelated 85% allowed. | Missing and equal blocked. One representable step below 60% passed. An enabled short companion also blocked a long-only trip. |
+| Persistence | 110% to 105% continues. A dip through 85% then 103% renews. | Same primary, new generation even with terminal power 0.00440237 below 0.006. Old request rejected. Masking and gaps invalidated continuity. |
+| Verified shutdown | Normal decay once, including before a request. Reject mismatched source or attempt, duplicates, overlaps and late evidence. | Matched closed-form decay. Long power still blocked after 100 ms and permitted reset after 5 s in the retirement case. A later peak invalidated the pending request. |
+| Partial coverage | At 48 kHz, two 0.25 FS blocks at accelerated 40 ms reach 0.01462948 against 0.01. Only the second may drive. | An initial implementation dropped the first preview on lost proof. With 5 ms covering the second 5.33 ms block, the corrected path rejected credit, tripped and retained 0.00780167 exposure. |
+| 44.1 → 48 → 44.1 kHz and reverse | Preserve absolute power with a changed time step. First short crossing on the return block. | Both crossed at frame 768. Both estimates matched independent recurrence within 1e−14. Wrong scale, mapping, time constant, predecessor, stale, absent and torn records rejected. |
+| Tighter replacement limit | Trip at incoming equality before quiet samples or verified cooling. | A 10 ms interval at 5 ms tau initially hid the trip before the first block. Both paths now latch before decay. |
+
+The engine checks eligibility and exact application. Watchdog owns the one pending manual
+request, cancellation on independent faults or service loss and fresh proof. Its command
+deadline begins at submission after revalidation. No automatic clearing or release follows
+from eligibility. Run these checks alongside the [original standalone checks](#original-standalone-checks).
+
+```bash
+cargo test --lib protection::
+cargo check
+cargo fmt --all -- --check
+cargo test --workspace --features pipewire-backend
+cargo test --workspace --features debug,secure-websocket
+cargo test -p camilladsp-schema --features utoipa
+cargo clippy -p camilladsp-schema --all-targets --features utoipa -- -D warnings
+cargo package --workspace --allow-dirty --offline
+cargo clippy --workspace -- -D warnings
+RUSTFLAGS="--cfg camillafloat_f32" cargo clippy --workspace --all-targets -- -D warnings
+```
+
+On the same Linux x86_64 toolchain and lockfile, the default, f32, PipeWire and debug plus
+secure WebSocket runs each passed 359 engine and 47 schema tests. All 37 protection tests
+passed. Compared the new replay against the two saved archive outputs from
+[Reproduction](#reproduction). All 66 rows matched, including terminal heat words. Formatting,
+check, both ordinary builds, offline package verification, schema tests including both generated
+document checks, strict schema Clippy and strict OpenSpec validation passed. All-feature Clippy
+passed with the two baseline warnings. Both workspace `-D warnings` commands failed on the
+existing alsa 0.12.2 `DeviceIter` deprecations at `src/alsa_backend/utils.rs` lines 20 and 105.
+The baseline log has both. No backend changes or lint exceptions.
+
+Sections 3.8–3.10 cover only the in-memory results. There is no device here for ALSA loopback.
+No target timing, hardware withdrawal, calibration, physical cooling, connected-amplifier or
+six-rate qualification was attempted. The arithmetic uses the supplied rate, including for
+future 88.2, 96, 176.4 and 192 kHz profiles. Verify higher-rate transfers separately. Retain all
+earlier timing and image limitations. Standard ALSA remains the only planned protected target.
+
+After central review, start 4.1 with optional final-guard schema and device-free validation of
+absent, duplicate, nonfinal and bypassed guards. Keep ordinary graphs unchanged. Section 2 and
+sections 4 onward remain open. WP1 and DSP 2.6 remain blocked.

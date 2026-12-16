@@ -23,6 +23,13 @@ The engine SHALL operate on synthetic, recorded or live samples using effective 
 
 The engine SHALL preserve peak, finite and numeric coverage, sustained RMS, short and long power, crest/tone, frozen, signed DC, tweeter LF and destination-specific excursion behavior. At equivalent inputs it SHALL retain thresholds, windows, persistence, deterministic precedence, decisive frame, polarity and policy, destination and lane attribution. Changing an algorithm or threshold SHALL require separate review and versioning.
 
+Integration SHALL use corrected power and tweeter LF.
+
+#### Scenario: Integration selects the reviewed fixes
+- **WHEN** a plan enables short power, long power or tweeter LF
+- **THEN** it uses `94de654` sample-wise maxima including incoming heat, terminal carry and
+  averaged complete LF windows, with `8142520` available for historical replay only
+
 #### Scenario: Equivalent candidate replay
 - **WHEN** reference and rebuilt engines use the same algorithm versions and receive equivalent initial histories, plan, geometry, observation context, forwarding decisions and complete samples
 - **THEN** both detect the same hazards with equivalent thresholds, decision frames, attribution, state and containment, using the reference's explicit numerical contracts
@@ -79,6 +86,52 @@ A fault SHALL persist across compatible edits and skipped readers until exact re
 - **WHEN** the playback boundary reports a gap in the modeled sequence
 - **THEN** the engine retires the affected trajectories and requires a new baseline, full validated settling interval and first-forwarding assessment before relying on them again
 - **AND** compatible thermal history and the original fault survive
+
+### Requirement: Exact recovery of complete incidents
+
+The engine SHALL inhibit on sufficient evidence, keep the primary fault and retain bounded evidence
+of all concurrent violations by detector and destination. Reset SHALL require the complete current
+set, engine lifetime and uninterrupted recovery revision. Preserve short and long power on every
+load, restart consecutive histories and require fresh observation. Advance reset and floor once.
+
+#### Scenario: Later violation behind an unchanged primary
+- **WHEN** another detector or speaker trips or a verified clearance precedes a recurrence,
+  including within a single assessment
+- **THEN** the new occurrence invalidates the old acknowledgement even during cooling
+- **AND** verified persistence alone does not create another occurrence
+
+#### Scenario: Insufficient incident evidence
+- **WHEN** membership is incomplete or recovery continuity is lost
+- **THEN** the old request cannot clear any latch and missing or masked samples prove no clearance
+
+### Requirement: Verified speaker cooling
+
+Only an actual power trip SHALL require every enabled short and long estimate on that speaker to
+be strictly below 60% of its own linear power limit for reset. The trip boundary remains inclusive.
+The engine SHALL decay retained powers once per externally verified drive-free interval at normal
+time constants. Unverified gaps and ordinary masking SHALL earn no cooling.
+
+#### Scenario: Held candidate during covered shutdown
+- **WHEN** a real held candidate is assessed within a verified interval after runoff
+- **THEN** all hazards and vetoes remain detectable without charging undelivered previews to the
+  speaker, counting the interval twice or earning qualification
+
+#### Scenario: Delayed cooling evidence
+- **WHEN** an interval mismatches the source, attempt, covered prefix or prior credited end,
+  or overlaps credited time
+- **THEN** reject it without erasing any later exposure or applying further decay
+
+### Requirement: Compatible power transfer
+
+The engine SHALL require complete predecessor history through the final assessment for planned
+rate changes and same-boot restoration. Match speaker, mapping, calibrated scale, algorithm and
+time constant. Bind the original rate and limits. Refuse missing, torn, stale or incompatible
+required history.
+
+#### Scenario: Replacement with a tighter limit
+- **WHEN** a new rate uses a limit at or below the retained absolute power
+- **THEN** the first assessment trips before quiet samples or verified cooling can erase the
+  crossing, with new rate coefficients, no gap credit, preserved latches and fresh settling
 
 ### Requirement: Local detector observation is distinct from system qualification
 

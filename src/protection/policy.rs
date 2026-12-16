@@ -1,11 +1,17 @@
 //! Fixed-size sample statistics and audio-time policy, owned by the guard.
 
-use super::{Reason, lifted};
+use super::{Block, Delivery, Reason, Stats, incident::Trace, lifted};
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Power {
+    pub short: f64,
+    pub long: f64,
+}
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct History {
-    pub short_power: f64,
-    pub long_power: f64,
+    pub power: Power,
+    preview: Option<Power>,
     rms_frames: u64,
     tone_frames: u64,
     dc_frames: u64,
@@ -17,8 +23,7 @@ pub(super) struct History {
 impl History {
     pub fn break_continuity(&mut self) {
         *self = Self {
-            short_power: self.short_power,
-            long_power: self.long_power,
+            power: self.power,
             ..Self::default()
         };
     }
@@ -85,6 +90,12 @@ pub(super) struct DcWindow {
     blocks: u8,
     // Sign and length of the last run of completed, above-limit means.
     run: i8,
+}
+
+impl DcWindow {
+    pub fn completed(&self) -> bool {
+        self.blocks == 0
+    }
 }
 
 impl SignedDc {
@@ -156,77 +167,115 @@ pub(super) struct PowerStep {
 }
 
 impl PowerStep {
-    // Include the incoming state in the decision, but carry only the terminal
-    // state into the next block. The lane's finite sum of squares was checked
-    // before assessment, so each update interpolates between finite powers.
-    fn observe(self, state: &mut f64, samples: &[f64], mean: f64, observable: bool) -> f64 {
-        let mut maximum = *state;
-        if self.per_block {
-            let next = *state + self.gain * (mean - *state);
-            maximum = maximum.max(next);
-            *state = if observable { next } else { maximum };
-            return maximum;
+    fn update(self, state: &mut f64, power: f64, observable: bool) {
+        if !observable && power <= *state {
+            return;
         }
-        for &sample in samples {
-            let power = lifted::square(sample);
-            if !observable && power <= *state {
-                continue;
+        // Use the smaller weight directly. Computing it by subtraction
+        // loses the charge for long taus or the decay for sub-frame taus.
+        *state = if self.per_block {
+            *state + self.gain * (power - *state)
+        } else if self.gain <= 0.5 {
+            *state + lifted::product(self.gain, power - *state)
+        } else {
+            power + lifted::product(self.decay, *state - power)
+        };
+    }
+
+    // Include both incoming values and every update. The lane sum of
+    // squares is finite, so each step interpolates between finite powers.
+    fn observe(
+        self,
+        candidate: &mut f64,
+        mut exposure: Option<&mut f64>,
+        samples: &[f64],
+        mean: f64,
+        observable: bool,
+        limit: f64,
+    ) -> Trace {
+        // Attribution stays at the exclusive block end in both revisions.
+        let incoming = *candidate >= limit || exposure.as_deref().is_some_and(|x| *x >= limit);
+        let mut trace = Trace::single(samples.len(), incoming);
+        let mut advance = |power| {
+            self.update(candidate, power, observable);
+            let mut hit = *candidate >= limit;
+            if let Some(state) = exposure.as_deref_mut() {
+                self.update(state, power, observable);
+                hit |= *state >= limit;
             }
-            // Use the smaller weight directly. Computing it by subtraction
-            // loses the charge for long taus or the decay for sub-frame taus.
-            *state = if self.gain <= 0.5 {
-                *state + lifted::product(self.gain, power - *state)
-            } else {
-                power + lifted::product(self.decay, *state - power)
-            };
-            maximum = maximum.max(*state);
+            trace.observe(samples.len(), hit);
+        };
+        if self.per_block {
+            advance(mean);
+        } else {
+            for &sample in samples {
+                advance(lifted::square(sample));
+            }
         }
-        maximum
+        trace
     }
 }
 
+#[derive(Default)]
+pub(super) struct Checks {
+    pub rms: bool,
+    pub short: Trace,
+    pub long: Trace,
+    pub tone: bool,
+    pub frozen: bool,
+    pub numeric: bool,
+    pub veto: bool,
+}
+
 impl Policy {
-    pub fn assess(
-        &self,
-        h: &mut History,
-        samples: &[f64],
-        peak: f64,
-        q: f64,
-        prearm: bool,
-        observable: bool,
-    ) -> Assessment {
-        if !q.is_finite() {
-            return Assessment {
-                reason: Some(Reason::Numeric),
-                veto: false,
-            };
-        }
-        let mut reason = None;
-        if consecutive(
-            samples.len(),
-            &mut h.rms_frames,
-            self.rms_limit.is_some_and(|limit| q >= limit),
-            self.rms_frames,
-        ) {
-            reason = Some(Reason::Rms);
-        }
+    pub fn assess(&self, h: &mut History, samples: &[f64], stats: &Stats, block: &Block) -> Checks {
+        // The engine has already checked the full lane sum of squares.
+        let (q, peak) = (stats.power, stats.peak);
+        let (prearm, observable) = (block.pre, block.observable);
+        // Initially one history suffices. During verified shutdown only the
+        // preview sees samples. When drive becomes possible again, continue
+        // checking that trajectory and resume exposure from retained heat.
+        let (candidate, mut exposure) = if block.delivery == Delivery::VerifiedOff {
+            (h.preview.get_or_insert(h.power), None)
+        } else if let Some(preview) = &mut h.preview {
+            (preview, Some(&mut h.power))
+        } else {
+            (&mut h.power, None)
+        };
+        let mut checks = Checks {
+            rms: consecutive(
+                samples.len(),
+                &mut h.rms_frames,
+                self.rms_limit.is_some_and(|limit| q >= limit),
+                self.rms_frames,
+            ),
+            veto: prearm && self.short_limit.is_some_and(|limit| q > limit),
+            ..Default::default()
+        };
         if let Some(limit) = self.short_limit {
             let step = if prearm {
                 self.prearm_step
             } else {
                 self.short_step
             };
-            if step.observe(&mut h.short_power, samples, q, observable) >= limit {
-                reason = reason.or(Some(Reason::ShortPower));
-            }
+            checks.short = step.observe(
+                &mut candidate.short,
+                exposure.as_deref_mut().map(|p| &mut p.short),
+                samples,
+                q,
+                observable,
+                limit,
+            );
         }
-        if let Some(limit) = self.long_limit
-            && self
-                .long_step
-                .observe(&mut h.long_power, samples, q, observable)
-                >= limit
-        {
-            reason = reason.or(Some(Reason::LongPower));
+        if let Some(limit) = self.long_limit {
+            checks.long = self.long_step.observe(
+                &mut candidate.long,
+                exposure.map(|p| &mut p.long),
+                samples,
+                q,
+                observable,
+                limit,
+            );
         }
         let levels = (q > 0.0
             && (self.tone_limit.is_some_and(|l| q >= l)
@@ -234,14 +283,12 @@ impl Policy {
         .then(|| (20.0 * peak.log10(), 10.0 * q.log10()));
         let (peak_db, rms_db) = levels.unwrap_or((0.0, 0.0));
         let crest = peak_db - rms_db;
-        if consecutive(
+        checks.tone = consecutive(
             samples.len(),
             &mut h.tone_frames,
             self.tone_limit.is_some_and(|limit| q >= limit) && crest <= self.tone_crest,
             self.tone_frames,
-        ) {
-            reason = reason.or(Some(Reason::Tone));
-        }
+        );
         let signature = if self.freeze_floor.is_some_and(|l| q > l && peak * peak > l)
             && crest.abs() <= self.dc_tolerance
         {
@@ -253,24 +300,17 @@ impl Policy {
             None
         };
         if signature.is_some_and(|(a, b)| !a.is_finite() || !b.is_finite()) {
-            return Assessment {
-                reason: Some(Reason::Numeric),
-                veto: false,
-            };
+            checks.numeric = true;
+            return checks;
         }
-        if consecutive(
+        checks.frozen = consecutive(
             samples.len(),
             &mut h.dc_frames,
             signature.is_some() && signature == h.signature,
             self.dc_frames,
-        ) {
-            reason = reason.or(Some(Reason::DcFrozen));
-        }
+        );
         h.signature = signature;
-        Assessment {
-            reason,
-            veto: prearm && self.short_limit.is_some_and(|limit| q > limit),
-        }
+        checks
     }
 }
 
@@ -279,9 +319,36 @@ mod tests {
     use super::*;
     use crate::protection::{
         Context, Geometry, Main, Output, Plan, Revision,
-        tests::{GEOMETRY, engine, with_policies},
+        tests::{CALIBRATION, GEOMETRY, engine, with_policies},
     };
     use serde_json::json;
+
+    fn assess(
+        policy: &Policy,
+        h: &mut History,
+        samples: &[f64],
+        peak: f64,
+        power: f64,
+        pre: bool,
+    ) -> Checks {
+        let block = Block {
+            frames: samples.len(),
+            complete: true,
+            pre,
+            observable: true,
+            delivery: Delivery::Held,
+        };
+        policy.assess(
+            h,
+            samples,
+            &Stats {
+                peak,
+                power,
+                ..Default::default()
+            },
+            &block,
+        )
+    }
 
     #[test]
     fn short_accelerates_only_during_observation_and_long_has_no_startup_timer() {
@@ -291,12 +358,13 @@ mod tests {
             lanes: 6,
         };
         for version in [Revision::Historical, Revision::Corrected] {
-            let plan = Plan::compile(
+            let plan = Plan::compile_revision(
                 with_policies(json!({
                     "s":{"kind":"short_power","targets":["tw_l"],"limit_dbfs":-10.0,"tau_s":0.1},
                     "l":{"kind":"long_power","targets":["tw_l"],"limit_dbfs":-20.0,"tau_s":10.0}
                 })),
                 g,
+                CALIBRATION,
                 version,
             )
             .unwrap();
@@ -305,21 +373,24 @@ mod tests {
             for pre in [true, false] {
                 let mut h = History::default();
                 for _ in 0..100 {
-                    p.assess(&mut h, &[0.1; 127], 0.1, 0.01, pre, true);
+                    assess(&p, &mut h, &[0.1; 127], 0.1, 0.01, pre);
                 }
                 let dt = 12700.0 / 96000.0_f64;
                 let tau = if pre { 0.04 } else { 0.1 };
-                assert!((h.short_power - 0.01 * (1.0 - (-dt / tau).exp())).abs() < 1e-14);
-                assert!((h.long_power - 0.01 * (1.0 - (-dt / 10.0).exp())).abs() < 1e-14);
+                assert!((h.power.short - 0.01 * (1.0 - (-dt / tau).exp())).abs() < 1e-14);
+                assert!((h.power.long - 0.01 * (1.0 - (-dt / 10.0).exp())).abs() < 1e-14);
             }
             // A fixed point trips inclusively while the raw veto stays strict.
             p.short_limit = Some(0.0625);
             let mut h = History {
-                short_power: 0.0625,
+                power: Power {
+                    short: 0.0625,
+                    ..Default::default()
+                },
                 ..Default::default()
             };
-            let a = p.assess(&mut h, &[0.25; 127], 0.25, 0.0625, true, true);
-            assert_eq!(a.reason, Some(Reason::ShortPower));
+            let a = assess(&p, &mut h, &[0.25; 127], 0.25, 0.0625, true);
+            assert_eq!(a.short.first, Some(127));
             assert!(!a.veto);
         }
     }
@@ -332,7 +403,7 @@ mod tests {
                 "l":{"kind":"long_power","targets":["tw_l"],"limit_dbfs":-20.0,"tau_s":0.005}
             })),
             GEOMETRY,
-            Revision::Corrected,
+            CALIBRATION,
         )
         .unwrap();
         let mut policy = p.destinations[4].policy;
@@ -349,12 +420,15 @@ mod tests {
             for delta in [-1e-14, 1e-14] {
                 policy.long_limit = Some(maximum + delta);
                 let mut h = History {
-                    long_power: 0.0099,
+                    power: Power {
+                        long: 0.0099,
+                        ..Default::default()
+                    },
                     ..Default::default()
                 };
-                let a = policy.assess(&mut h, &samples, 0.9, 0.81 / 256.0, true, true);
-                assert_eq!(a.reason, (delta < 0.0).then_some(Reason::LongPower));
-                assert!((h.long_power - end).abs() < 1e-14);
+                let a = assess(&policy, &mut h, &samples, 0.9, 0.81 / 256.0, true);
+                assert_eq!(a.long.first, (delta < 0.0).then_some(256));
+                assert!((h.power.long - end).abs() < 1e-14);
             }
         }
     }

@@ -67,7 +67,12 @@ pub struct Geometry {
     pub lanes: usize,
 }
 
-/// Select the reference explicitly. Only power and LF changed version.
+/// Identity of the calibrated output scales for this set of speakers.
+/// The caller must change it when any scale changes, even with identical lanes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CalibrationId(pub u64);
+
+/// Only power and LF changed version. Historical plans are for test replay.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Revision {
     Historical,
@@ -92,7 +97,7 @@ pub struct Plan {
     pub(super) geometry: Geometry,
     pub(super) revision: Revision,
     pub(super) destinations: Vec<Destination>,
-    pub(super) peak_floor: Vec<f64>,
+    pub(super) calibration: CalibrationId,
     pub(super) model_frames: u64,
     pub(super) required_frames: u64,
     parameters: Parameters,
@@ -125,6 +130,7 @@ impl Plan {
     // For other policies require the same definition before reusing state.
     pub(super) fn same_binding(&self, other: &Self) -> bool {
         self.geometry == other.geometry
+            && self.calibration == other.calibration
             && self.revision == other.revision
             && self.parameters.signals == other.parameters.signals
             && self.parameters.destinations == other.parameters.destinations
@@ -150,18 +156,6 @@ impl Plan {
                         }
                     })
                 })
-    }
-
-    pub(super) fn same_load(&self, other: &Self, id: DestinationId) -> bool {
-        // The caller matched the same compiled destination in both plans.
-        let name = id
-            .text()
-            .expect("compiled destination IDs are nonempty ASCII");
-        let signal = &self.parameters.destinations[name];
-        self.geometry.rate == other.geometry.rate
-            && self.revision == other.revision
-            && signal == &other.parameters.destinations[name]
-            && self.parameters.signals[signal] == other.parameters.signals[signal]
     }
 
     fn instance(&self, policy: PolicyId) -> Option<&Instance> {
@@ -231,7 +225,20 @@ impl Geometry {
 }
 
 impl Plan {
-    pub fn compile(parameters: Parameters, geometry: Geometry, revision: Revision) -> Res<Self> {
+    pub fn compile(
+        parameters: Parameters,
+        geometry: Geometry,
+        calibration: CalibrationId,
+    ) -> Res<Self> {
+        Self::compile_revision(parameters, geometry, calibration, Revision::Corrected)
+    }
+
+    pub(super) fn compile_revision(
+        parameters: Parameters,
+        geometry: Geometry,
+        calibration: CalibrationId,
+        revision: Revision,
+    ) -> Res<Self> {
         let count = parameters.destinations.len();
         geometry.validate(count)?;
         parameters.validate_inventory(geometry.lanes)?;
@@ -243,14 +250,10 @@ impl Plan {
             model_frames: 0,
         };
         let mut destinations = Vec::with_capacity(count);
-        let mut peak_floor = vec![f64::INFINITY; geometry.lanes];
         for (index, (id, source)) in parameters.destinations.iter().enumerate() {
             // Inventory validation resolved every source before plan preparation.
             let lane = parameters.signals[source].lane;
             let dest = compiler.destination(index, id, lane, &parameters.policies)?;
-            if let Some(peak) = dest.peak {
-                peak_floor[lane] = peak_floor[lane].min(peak);
-            }
             destinations.push(dest);
         }
         let required_frames = compiler
@@ -262,7 +265,7 @@ impl Plan {
             geometry,
             revision,
             destinations,
-            peak_floor,
+            calibration,
             model_frames: compiler.model_frames,
             required_frames,
             parameters,
@@ -516,7 +519,7 @@ mod tests {
     use super::*;
     use crate::protection::{
         Context, Main, Output, SignalEngine,
-        tests::{GEOMETRY, parameters},
+        tests::{CALIBRATION, GEOMETRY, parameters},
     };
     use serde_json::json;
 
@@ -529,7 +532,7 @@ mod tests {
             (32000, 64, 6, 64000),
         ] {
             let g = Geometry { rate, block, lanes };
-            let plan = Plan::compile(parameters(true), g, Revision::Corrected).unwrap();
+            let plan = Plan::compile(parameters(true), g, CALIBRATION).unwrap();
             assert_eq!(plan.required_frames(), expected);
             let mut e = SignalEngine::new(plan, Context::Normal);
             let mut a = vec![vec![0.01; block]; lanes];
@@ -552,7 +555,7 @@ mod tests {
                 Plan::compile(
                     parameters(true),
                     Geometry { rate, block, lanes },
-                    Revision::Historical
+                    CALIBRATION
                 )
                 .is_err()
             );
@@ -571,7 +574,7 @@ mod tests {
                     hold_s: hold,
                 },
             );
-            let err = Plan::compile(params, GEOMETRY, Revision::Corrected)
+            let err = Plan::compile(params, GEOMETRY, CALIBRATION)
                 .unwrap_err()
                 .to_string();
             assert!(
@@ -602,7 +605,7 @@ mod tests {
             *bad.pointer_mut(path).unwrap() = value;
             let params: Parameters = serde_json::from_value(bad).unwrap();
             assert!(
-                Plan::compile(params, GEOMETRY, Revision::Corrected).is_err(),
+                Plan::compile(params, GEOMETRY, CALIBRATION).is_err(),
                 "{path}"
             );
         }

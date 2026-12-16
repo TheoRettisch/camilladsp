@@ -297,7 +297,7 @@ pub(super) mod tests {
     use super::*;
     use crate::protection::{
         Context, Main, Output, Plan,
-        tests::{GEOMETRY, engine, with_policies},
+        tests::{CALIBRATION, GEOMETRY, engine, with_policies},
     };
     use num_complex::Complex64;
     use serde_json::json;
@@ -486,12 +486,7 @@ pub(super) mod tests {
                 ..GEOMETRY
             };
             assert!(
-                Plan::compile(
-                    with_policies(json!({"lf":lf(600.0,8,6)})),
-                    g,
-                    Revision::Corrected
-                )
-                .is_err()
+                Plan::compile(with_policies(json!({"lf":lf(600.0,8,6)})), g, CALIBRATION).is_err()
             );
         }
     }
@@ -509,7 +504,7 @@ pub(super) mod tests {
             p.destinations.insert(id.into(), "high_l".into());
         }
         let mut e = crate::protection::SignalEngine::new(
-            Plan::compile(p, GEOMETRY, Revision::Corrected).unwrap(),
+            Plan::compile(p, GEOMETRY, CALIBRATION).unwrap(),
             Context::PreRelease,
         );
         let mut a = vec![vec![0.0; 256]; 24];

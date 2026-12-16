@@ -102,8 +102,9 @@ At `8142520` power updates once per block and LF requires consecutive window cro
 At `94de654` short and long power use sample-wise maxima and carry terminal heat. Tweeter LF
 averages the last H complete window powers. These three policies move from version 1 to 2 in
 `94de654:src/protection/plan.rs`. Compare a pulse moved within the block and sustained LF with
-fluctuating window energy. Record the first divergence and keep unresolved version choices open
-for owner review. Claim parity only within the same algorithm version.
+fluctuating window energy. [D03](/home/ozie/carmilla/CamillaWatchdog/openspec/changes/native-integration-decisions.md#camilladsp-detector-versions)
+selects version 2 for integration. Keep version 1 for comparison and claim parity within each
+revision only. This selection enables no additional policies.
 
 Reference reuse inventory:
 
@@ -133,6 +134,34 @@ Compare reference and new engine with a common sample fixture and initial state,
 
 **Alternative:** write a new detector suite, or keep old plan fixed and bolt dynamic input conversions around it. Rejected: first discards validated detector behavior, second conceals geometry and may alter the signal being measured.
 
+#### Speaker recovery
+
+Follow the [central decisions](/home/ozie/carmilla/CamillaWatchdog/openspec/changes/native-integration-decisions.md#speaker-power-history-across-rate-changes)
+and [exact outcomes](/home/ozie/carmilla/CamillaWatchdog/openspec/changes/native-wp0-contract.md#digital-state-and-exact-outcomes).
+Inhibit on the first sufficient finding. Retain the primary diagnostic and bounded membership by
+detector and destination, including shared lanes. Group new occurrences by assessment. Preserve
+ordered clear-to-trip edges within a block and invalidate stale acknowledgements even if the primary
+and final values stay unchanged. Incomplete assessment blocks recovery. Masking and gaps invalidate
+recovery continuity without proving clearance.
+
+Watchdog alone keeps one pending manual request. Cancel on any new fault, loss of recovery
+continuity or service replacement. No DSP RESET runs while waiting for cooling. Once eligible,
+recheck all prerequisites and submit one exact RESET with its ordinary deadline. Preserve every
+compatible power estimate. Only speakers with actual power trips require both enabled estimates
+strictly below 0.60 times their respective linear limits. A raw veto alone adds no cooling wait.
+
+Watchdog supplies continuously verified absence of drive after measured runoff. Bind each interval
+to its source, attempt, prior credited end and completed exposure prefix. Apply normal exponential
+decay once. Keep checking real held previews independently, with no qualification credit.
+Ordinary masking permits only increases.
+
+Transfer absolute power only for identical speakers, calibrated scales, mappings, algorithms and
+time constants. Recompile for the new rate and check the incoming value against the new limit.
+Restart settling after retirement. Same-boot restoration needs a complete latest predecessor record
+including the original rate and limits. Real shared memory, crash publication ordering, independent
+exclusion of unverified output and physical runoff and cooling qualification remain separate
+obligations.
+
 ### 4. Make final guard opt-in and integrate at the existing final boundary
 
 Extend the native `camilladsp-schema` configuration types/validation with a final-only protection configuration and compile an optional guard bound to the actual prepared graph in the engine crate. Retain the v5 schema/runtime separation; no ALSA or detector runtime state in the schema crate. For an ordinary graph, no guard is required and no protection-specific status owner or synchronization is installed. Keep the backend and build options present in the pinned v5 base available; do not reinstate v4-only backends or force global Linux/f64/ALSA constraints. v5 uses `CamillaFloat` and the optional raw `camillafloat_f32` compiler configuration rather than the old `32bit` feature. For a protected graph, explicitly require that its final processor is unique, enabled and placed after all actual signal transforms, with a supported numeric representation and a playback path that guarantees local containment. Unsupported f32 or backend combinations can be rejected by the selected capability until implemented and verified, without banning ordinary builds on that platform. Preserve the same guard location/semantics for offline tests as for live processing.
@@ -159,7 +188,7 @@ Signal-only protection passes valid unheld samples without a parent or system st
 | `HOLD` | Close, fence outstanding OPEN and retired output, report the applied hold revision and frame floor. Establish or replace ownership only while closed, even with a retained fault. Leave the original latch and compatible history intact. |
 | `OBSERVE` | Start an exact attempt while held. Bind the owner, hold, graph, backend, reset, fault and observation generations. Select `PRE_RELEASE`, reset observation credit and record the first observable baseline with zero credit. Changing the attempt invalidates earlier requests. |
 | `OPEN` | Consume one current, uninterrupted `PRE_RELEASE` interval meeting the independently checked detector window. Assess the entire decisive candidate under that same treatment, including the first forwarded excursion preview. Recheck all generations, current observability, coverage, veto, fault and deadline before committing the gate and exact result together. Only success can forward that candidate. `NORMAL` starts with the **next** candidate. |
-| `RESET` | Under exact authorization clear only the addressed fault and agreed detector state. Advance reset generation and frame floor, invalidate the old attempt and stay held. Assess any simultaneous candidate after reset and expose any retrip before healthy evidence. Leave user controls unchanged. |
+| `RESET` | Revalidate the complete acknowledged incident and cooling eligibility. Clear only that set and restart continuity-dependent histories, preserving all speaker powers. Advance reset generation and frame floor, invalidate the old attempt and stay held. Assess any simultaneous candidate after reset and expose any retrip before healthy evidence. Leave user controls unchanged. |
 
 There is no independently selectable `NORMAL` command. Reject a premature switch, a stale attempt or normal-context credit. Keep accelerated short-power charging, its strict raw-power veto, signed DC and tweeter LF vetoes active through OPEN. Pair short tau divided by 2.5 with the twice-normal-tau observation term. The long-term accumulator retains its own unaccelerated behavior and contributes no startup timer. A veto, even for one block, restarts the full window and advances durable invalidation evidence. A failed OPEN stays closed and requires a fresh attempt. Reuse the marginal overload and same-chunk regressions in `8142520:src/protection/policy.rs` including sustained +0.01 dB above the short limit.
 
@@ -222,7 +251,7 @@ WebSocket polling couples detection to request and scheduling delay. A push stre
 | Schema, capability, identity | Protocol/export schema, source build identity, process/run identity, canonical installed graph and effective detector-plan digests; explicit no-guard/signal-only/managed distinction, actual geometry, ALSA implementation/build variant and distinct evidence capability. |
 | Source clock and epoch | Comparable monotonic clock domain with boot/process/time domain as applicable, graph/processing/backend/reset generations, frame floor and observation/continuity generation; no serialization of local monotonic abstractions without a defined clock binding. |
 | Guard observation | Actual applied Main state and ramp, source time, coverage, attempt, context, zero-credit baseline, continuous observable interval, required frames, veto and durable interruption generation. Separately expose hold state and applied revision. No DSP release verdict. |
-| Fault | Durable generation and latched reason, origin graph/plan attribution, destination/policy/lane/polarity/frame and occurrence source time; independent of status consumption. |
+| Fault | Complete incident membership, recovery continuity, occurrence generations and primary reason, origin graph/plan attribution, destination/policy/lane/polarity/frame and occurrence source time; independent of status consumption. |
 | Progress and output | Independent guarded, converted, submitted and hardware-consumed ranges, counters, intervals and validity. Preserve completed-write RMS, presence, cumulative activity, silence, clipping, occupancy and their source boundaries. Include each emergency owner’s contiguous safe completion and restrictive watermark. |
 | Control requests | Version, authenticated session, owner, ID, operation, expected process, pipeline, backend, reset, trip, control, attempt, hold and observation revisions, frame floor and absolute validity. Bind the selected external profile through the session without adding policy to the DSP. |
 | Receipts | Queued versus terminal applied/rejected disposition with matching ID, applied generations/floor, reason and affected local state. Older requests, expired/pending commands and incompatible clocks/epochs cannot authorize output. |

@@ -27,8 +27,9 @@ at block end. Placing it last leaves 0.010062.
 Prearm divides the short time constant by 2.5. A raw block mean strictly above
 the short limit also vetoes qualification. Long power always uses its normal
 time constant. Unobservable candidates may increase either state but cannot
-cool it, even between samples. Pauses preserve both states. Accepted reset
-clears them. These are digital power estimates. A physical temperature claim
+cool it, even between samples. Pauses preserve both states. The archived
+`94de654` reset clears them. The [v5 recovery decision](../design.md#speaker-recovery)
+preserves both through guarded reset. These are digital power estimates. A physical temperature claim
 would require calibration against the load.
 
 ## Tweeter LF exposure

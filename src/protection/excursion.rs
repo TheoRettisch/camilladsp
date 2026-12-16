@@ -1,5 +1,5 @@
 //! Sealed single-driver voltage-to-displacement estimate. Compilation is off-thread.
-use super::{Pack, Reason, lifted};
+use super::{Pack, incident::Trace, lifted};
 use crate::Res;
 
 #[derive(Clone, Copy, Debug)]
@@ -309,8 +309,15 @@ pub(super) struct History {
     forwarded: Trajectory,
     preview: Trajectory,
 }
+#[derive(Default)]
+pub(super) struct Checks {
+    pub domain: Trace,
+    pub travel: Trace,
+    pub numeric: Option<usize>,
+}
+
 impl Model {
-    pub(super) fn assess(&self, history: &mut History, samples: &[f64]) -> Option<(Reason, usize)> {
+    pub(super) fn assess(&self, history: &mut History, samples: &[f64]) -> Checks {
         history.preview = history.forwarded;
         if history.candidate.same_words(&history.preview) {
             let result = self.assess_samples::<true>(history, samples);
@@ -321,17 +328,14 @@ impl Model {
         }
     }
 
-    fn assess_samples<const SHARED: bool>(
-        &self,
-        history: &mut History,
-        samples: &[f64],
-    ) -> Option<(Reason, usize)> {
-        let mut first = None;
+    fn assess_samples<const SHARED: bool>(&self, history: &mut History, samples: &[f64]) -> Checks {
+        let mut checks = Checks::default();
         for (offset, x) in samples.iter().enumerate() {
             let u = lifted::product(self.gain, *x);
             let volts = u.to_bits() & !(1 << 63);
-            if volts <= f64::INFINITY.to_bits() && volts > self.voltage_limit.to_bits() {
-                first.get_or_insert((Reason::ModelDomain, offset));
+            let outside = volts <= f64::INFINITY.to_bits() && volts > self.voltage_limit.to_bits();
+            checks.domain.observe(offset, outside);
+            if outside {
                 continue;
             }
             let candidate = history.candidate.step(self, u);
@@ -341,7 +345,8 @@ impl Model {
                 history.preview.step(self, u)
             };
             let (Some(a), Some(b)) = (candidate, preview) else {
-                return Some((Reason::Numeric, offset));
+                checks.numeric = Some(offset);
+                break;
             };
             let peak = f64::from_bits((a.to_bits() & !(1 << 63)).max(b.to_bits() & !(1 << 63)));
             let travel = if lifted::operand(peak) && lifted::operand(self.margin_mm) {
@@ -349,11 +354,11 @@ impl Model {
             } else {
                 peak + self.margin_mm
             };
-            if travel.to_bits() >= self.limit_mm.to_bits() {
-                first.get_or_insert((Reason::Excursion, offset));
-            }
+            checks
+                .travel
+                .observe(offset, travel.to_bits() >= self.limit_mm.to_bits());
         }
-        first
+        checks
     }
 
     pub(super) fn commit(
@@ -384,8 +389,8 @@ impl Model {
 pub(super) mod tests {
     use super::*;
     use crate::protection::{
-        Context, Geometry, Instance, Main, Output, Plan, Revision,
-        tests::{GEOMETRY, engine, with_policies},
+        Context, Geometry, Instance, Main, Output, Plan, Reason,
+        tests::{CALIBRATION, GEOMETRY, engine, with_policies},
     };
     use serde_json::{Value, json};
 
@@ -397,10 +402,7 @@ pub(super) mod tests {
         let mut history = History::default();
         history.forwarded.previous = 1.0;
         model.limit_mm = 1000.0 * model.input[2].abs() + model.margin_mm;
-        assert_eq!(
-            model.assess(&mut history, &[0.0]),
-            Some((Reason::Excursion, 0))
-        );
+        assert_eq!(model.assess(&mut history, &[0.0]).travel.first, Some(0));
         assert_eq!(history.candidate.s[2].to_bits(), 0.0_f64.to_bits());
         assert_eq!(history.preview.s[2].to_bits(), model.input[2].to_bits());
     }
@@ -499,7 +501,7 @@ pub(super) mod tests {
                         limit_dbfs: -3.0,
                     },
                 );
-                e.replace(Plan::compile(edited, g, Revision::Corrected).unwrap())
+                e.replace(Plan::compile(edited, g, CALIBRATION).unwrap())
                     .unwrap();
             }
             for (j, x) in a[4].iter_mut().enumerate() {
@@ -552,7 +554,7 @@ pub(super) mod tests {
             let mut m = pack();
             *m.pointer_mut(path).unwrap() = value;
             assert!(
-                Plan::compile(with_policies(policy(m)), GEOMETRY, Revision::Corrected).is_err(),
+                Plan::compile(with_policies(policy(m)), GEOMETRY, CALIBRATION).is_err(),
                 "{path}"
             );
         }
@@ -560,7 +562,7 @@ pub(super) mod tests {
             block: 2,
             ..GEOMETRY
         };
-        assert!(Plan::compile(with_policies(policy(pack())), g, Revision::Corrected).is_err());
+        assert!(Plan::compile(with_policies(policy(pack())), g, CALIBRATION).is_err());
     }
     #[test]
     fn tiny_gain_preserves_the_first_excursion_crossing() {
