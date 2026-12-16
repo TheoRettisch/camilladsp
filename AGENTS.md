@@ -56,6 +56,20 @@ updating, and scripts and tools that use the websocket API or the crates stop wo
   behaviour.
 - Agree on breaking changes with the user first.
 
+### Carmilla protection API exception
+
+The new Carmilla protection API is under active development and has no external consumers yet.
+Breaking changes to protection-specific Rust APIs are permitted without prior approval.
+Prefer correctness, type safety and clear ownership over preserving provisional interfaces.
+Do not introduce compatibility wrappers or deprecated aliases solely to preserve these interfaces.
+
+This exception does not extend to upstream CamillaDSP APIs, configuration formats, WebSocket
+protocols or ordinary processing behaviour. Protection safety requirements and reviewed detector
+semantics remain binding.
+
+Revisit this exception when the protection API acquires external consumers or an agreed stable
+contract.
+
 ## Code
 
 - Read the surrounding code first and match it: structure, naming, comment density, idiom.
