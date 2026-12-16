@@ -5,39 +5,43 @@ device, runs it through a pipeline of filters, mixers and processors defined in 
 plays the result on another device in realtime. A websocket server allows monitoring and control,
 and the GUI and other tools rely on it.
 
-These rules describe the house style of CamillaDSP. They apply to human contributors too.
-Read the [Contributing](README.md#contributing) section of the README first. Where these rules say
-to ask, an agent should stop and ask its user, who can then check with the maintainer in an issue.
+This fork adds Carmilla speaker protection. Keep ordinary CamillaDSP behaviour and build options.
+
+## Rust
+
+Write idiomatic Rust. Prefer guarantees the compiler can enforce. Give each mutable fact one
+owner, make invalid states unrepresentable where practical and distinguish easily confused units
+and IDs. Handle recoverable errors explicitly. Separate decisions from side effects when ordering
+or recovery matters. Introduce abstractions only for a demonstrated need.
+
+Before changing public APIs, state transitions, recovery, concurrency or `unsafe` code, read the
+relevant sections of the [Rust guide](RUST-GUIDE.md). For audio callbacks and per-chunk work,
+read [Real-time processing](RUST-GUIDE.md#real-time-processing).
 
 ## Project layout
 
 - `src/filters/`, `src/processors/`, `src/mixer.rs`: the DSP.
+- `src/protection.rs` and `src/protection/` implement the standalone signal engine.
 - `src/*_backend/`: audio backends. `src/utils/`: shared helpers for resampling, sample format
   conversion, timing and rate adjust. Check these before backend-specific code.
 - `camilladsp-schema/`: config types, validation and the websocket protocol. It is a separate crate,
   also used by the GUI.
-- Unit tests live in `#[cfg(test)] mod tests` at the bottom of each source file. Do not add a
-  `tests/` directory, a separate test file or a test harness. The one exception is
-  `camilladsp-schema/tests/ws_docs.rs`, which generates `docs/websocket.md`.
 - User docs: `README.md` in the root, and the backend pages, `websocket.md` and the other
   documents in `docs/`. The changelog is `CHANGELOG.md`.
-- `websocket.md` is generated. Add commands in `ws_protocol!` in
-  `camilladsp-schema/src/protocol.rs`, edit the text around them in
-  `camilladsp-schema/tests/ws_template.md.j2`, and regenerate the file with
+- Add websocket commands in `ws_protocol!` in `camilladsp-schema/src/protocol.rs`. Edit surrounding
+  text in `camilladsp-schema/tests/ws_template.md.j2`. Regenerate `docs/websocket.md` and
+  `docs/websocket_schema.json` with
   `UPDATE_DOCS=1 cargo test -p camilladsp-schema --features utoipa --test ws_docs`.
 
 ## Scope
 
-- Keep the diff as small as the change allows, and do only what the issue or PR is about.
+- Make the smallest complete change that addresses the task.
 - Fix problems where they originate, not with a workaround where they show up. If the root cause is
   out of scope, point it out instead of working around it.
 - Do not add new infrastructure without asking first. That includes test directories and harnesses,
   CI jobs, dependencies and example configs.
 - Add a benchmark only when it brings real value, for example when the change is about performance
   and the numbers decide between options. Most changes do not need one.
-- Do not guard against audio sample values that cannot occur in practice. Samples are nowhere near
-  floating point overflow. Config values are different, they still need validation in
-  `camilladsp-schema`.
 - Before finishing, go through the diff and ask for each part: is this needed, can it be simpler?
   Repeat until cutting more would remove something of real value.
 
@@ -50,7 +54,7 @@ updating, and scripts and tools that use the websocket API or the crates stop wo
   more consistent.
 - If possible, make new config properties optional, with a default that keeps the existing
   behaviour.
-- If a breaking change really seems needed, raise it in an issue first.
+- Agree on breaking changes with the user first.
 
 ## Code
 
@@ -60,17 +64,48 @@ updating, and scripts and tools that use the websocket API or the crates stop wo
   one device API, such as rate adjust, buffer levels or pause and stall handling, goes in the
   shared helpers in `src/utils/` and is used by all backends. Keep backend-specific code for real
   quirks of that API, with a comment saying which quirk it is.
-- Do not allocate or lock in the per-chunk processing path of filters, processors and mixers.
-  Allocate buffers in the constructor and on config updates.
-- Setup and coefficient math run in `f64`, processing runs in `CamillaFloat`, and values that are
-  only reported (levels, spectrum) are `f32`. Convert to `CamillaFloat` once, where a finished value
-  is stored for per-sample use. Use the `ToCamillaFloat` and `ToF32` traits, not `as` casts.
-  `src/filters/biquad.rs` is the reference.
-- Tests go in the existing `#[cfg(test)] mod tests` at the bottom of the file being changed. Test the
-  new behaviour with realistic values, not unchanged behaviour or extreme edge cases.
-- Optional config fields are `Option<T>` with `#[serde(default)]`, without `skip_serializing_if`,
-  and the default is resolved in a getter on the parameters struct. Config types and validation
-  live in `camilladsp-schema`.
+- Keep allocation, deallocation and locks out of per-chunk filter, processor, mixer and detector
+  paths. Prepare buffers at construction or during configuration updates off the audio path.
+- In ordinary DSP, run setup and coefficient math in `f64`, process in `CamillaFloat` and use
+  `f32` for reported levels and spectrum. Convert finished values to `CamillaFloat` once when
+  storing them for per-sample use. Use `ToCamillaFloat` and `ToF32` instead of `as` casts.
+  See `src/filters/biquad.rs`.
+- Avoid checks for unrealistic sample magnitudes in ordinary DSP. Preserve explicit numerical
+  contracts for algorithms that require different precision or fault detection.
+- Keep public config types and validation in `camilladsp-schema`. Use `Option<T>` with
+  `#[serde(default)]` for optional fields, omit `skip_serializing_if` and resolve defaults in
+  getters on the parameters struct.
+
+## Carmilla protection
+
+Before changing protection or protected playback transitions, read the
+[Carmilla rules](RUST-GUIDE.md#carmilla-protection) and the affected specification.
+
+- Keep detector arithmetic in `f64` even in a `camillafloat_f32` build. Preserve shape, non-finite
+  and numerical fault checks on every lane, including lanes without a configured target.
+- CamillaDSP detects hazards, contains output locally and reports evidence. Detector readiness
+  cannot release a managed hold or authorise hardware playback. Keep deployment and hardware
+  policy outside the signal engine.
+
+## Tests and validation
+
+Add or extend tests only for meaningful regression protection. Use representative inputs and
+consequential boundaries, including numerical faults, failure and recovery where relevant. Check
+critical state transitions across event sequences. Use the existing `#[cfg(test)] mod tests` at
+the bottom of the source file. Do not add a `tests/` directory, separate test file or harness.
+The existing `camilladsp-schema/tests/ws_docs.rs` checks the generated websocket files.
+
+Use focused checks during development. For final Rust validation, run these in order and stop at
+the first failure. Include the schema crate with `--workspace`.
+
+```sh
+cargo fmt --all
+cargo clippy --workspace --all-targets --all-features
+cargo test --workspace
+```
+
+Run the [applicable CI checks](RUST-GUIDE.md#verify-the-change) as well. Sample arithmetic changes
+require tests and Clippy with `RUSTFLAGS="--cfg camillafloat_f32"`. Report results and gaps.
 
 ## Docs
 
@@ -79,30 +114,7 @@ updating, and scripts and tools that use the websocket API or the crates stop wo
 - A new parameter gets a line in the parameter list of its README section. Add a short paragraph
   only when the behaviour needs explaining.
 - Do not reword existing docs unless they are wrong.
-- No disclaimers about what is not guaranteed or has not been validated.
+- Keep verification caveats out of user docs. Report gaps to the user.
 - Wrap Markdown prose at around 100 columns.
 - Changelog entries are one short line per change, under the version the change targets, or under
   an `Unreleased` heading if that is not decided yet.
-
-## Commits and pull requests
-
-- Commit subjects are plain imperative sentences, like "Add monitor mode to the compressor", with no
-  `feat:` style prefix.
-- Keep PR descriptions short: one summary line and a few bullets. No test logs.
-- Open an issue and agree on the approach before starting any larger change.
-- Ask which branch to target before starting. It depends on the change and on where the project
-  is in its release cycle.
-
-## Validation
-
-Run in this order and stop at the first failure:
-
-```
-cargo fmt --all
-cargo clippy --workspace --all-targets --all-features
-cargo test --workspace
-```
-
-The `--workspace` flag is needed, otherwise `camilladsp-schema` is skipped. The sample precision is
-a rustc cfg, not a feature. When a change touches sample arithmetic, also run the tests with
-`RUSTFLAGS="--cfg camillafloat_f32"`.
