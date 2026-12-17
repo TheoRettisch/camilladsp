@@ -1,6 +1,10 @@
-//! Standalone detector configuration and structural validation.
+//! Detector configuration and optional final guard for offline v5 graph validation.
 //! Numerical preparation at the effective geometry belongs to the signal engine.
-use crate::Res;
+use crate::{
+    Res,
+    config::{self, Configuration, Issue, Issues, PipelineStep, issue_path},
+    filters::fftconv::ImpulseCache,
+};
 use serde::{
     Deserialize, Deserializer, Serialize,
     de::{Error, MapAccess, Visitor},
@@ -9,7 +13,106 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
     marker::PhantomData,
+    num::NonZeroUsize,
 };
+
+/// An additive view of a v5 document. The live Configuration loader deliberately
+/// rejects the extra key until the processing and playback owners enforce it.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Graph {
+    #[serde(flatten)]
+    pub config: Configuration,
+    #[serde(default)]
+    pub protection: Option<Guard>,
+}
+
+impl Graph {
+    /// Resolve the ordinary v5 graph, including overrides, before checking the
+    /// guard. The engine still needs to check capabilities and compile the plan.
+    pub fn validate(&mut self, filename: Option<&str>) -> Result<ImpulseCache, Issues> {
+        config::validate_graph(&mut self.config, filename, self.protection.as_ref())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub enum Mode {
+    SignalOnly,
+    Managed,
+}
+
+/// Referenced by name from the final Processor step. The width includes
+/// every output, even lanes without a destination-specific policy.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Guard {
+    pub name: String,
+    pub channels: NonZeroUsize,
+    #[serde(default)]
+    pub mode: Option<Mode>,
+    pub parameters: Parameters,
+}
+
+impl Guard {
+    pub fn mode(&self) -> Mode {
+        self.mode.unwrap_or(Mode::SignalOnly)
+    }
+
+    /// Return the ordinary steps only after accounting for the entire pipeline.
+    pub(crate) fn validate<'a>(
+        &self,
+        conf: &'a Configuration,
+    ) -> Result<&'a [PipelineStep], Issue> {
+        if self.name.trim().is_empty()
+            || conf
+                .processors
+                .as_ref()
+                .is_some_and(|p| p.contains_key(&self.name))
+        {
+            return Err(Issue::invalid(
+                issue_path!["protection", "name"],
+                "The guard needs a nonempty, distinct processor name",
+            ));
+        }
+        let steps = conf.pipeline.as_deref().unwrap_or_default();
+        let mut guards = steps.iter().enumerate().filter_map(|(i, step)| match step {
+            PipelineStep::Processor(p) if p.name == self.name => Some((i, p)),
+            _ => None,
+        });
+        let Some((index, step)) = guards.next() else {
+            return Err(Issue::invalid(
+                issue_path!["pipeline"],
+                "Missing final guard",
+            ));
+        };
+        if guards.next().is_some() {
+            return Err(Issue::invalid(issue_path!["pipeline"], "Duplicate guard"));
+        }
+        if step.is_bypassed() {
+            return Err(Issue::invalid(
+                issue_path!["pipeline", index, "bypassed"],
+                "The guard cannot be bypassed",
+            ));
+        }
+        if index + 1 != steps.len() {
+            return Err(Issue::invalid(
+                issue_path!["pipeline", index],
+                "The guard must be the final step",
+            ));
+        }
+        let lanes = conf.devices.playback.channels();
+        if self.channels.get() != lanes {
+            return Err(Issue::invalid(
+                issue_path!["protection", "channels"],
+                format!("The guard must cover all {lanes} playback channels"),
+            ));
+        }
+        self.parameters
+            .validate_inventory(lanes)
+            .map_err(|e| Issue::invalid(issue_path!["protection", "parameters"], e.to_string()))?;
+        Ok(&steps[..index])
+    }
+}
 
 pub const MAX_DESTINATIONS: usize = 1024;
 const POLICIES_PER_DESTINATION: usize = 9;

@@ -1770,4 +1770,233 @@ mod tests {
         assert_eq!(e.fault().unwrap().reason, Reason::ShortPower);
         assert!((heat(&e).0 - 0.01 * (-256.0_f64 / 240.0).exp()).abs() < 1e-14);
     }
+
+    #[cfg(target_os = "linux")]
+    fn graph_documents(rate: usize) -> (Value, Value) {
+        let ordinary = json!({
+            "devices": {
+                "samplerate": rate, "chunksize": 256,
+                "capture": {"type":"Alsa", "device":"input", "channels":4},
+                "playback": {"type":"Alsa", "device":"output", "channels":24}
+            },
+            "mixers": {"out":{"channels":{"in":4,"out":24},
+                "mapping":[{"dest":0,"sources":[{"channel":0}]}]}},
+            "pipeline": [{"type":"Mixer","name":"out"}]
+        });
+        let mut protected = ordinary.clone();
+        protected["protection"] = json!({
+            "name":"guard", "channels":24, "mode":"Managed", "parameters":parameters(false)
+        });
+        protected["pipeline"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"type":"Processor","name":"guard"}));
+        (ordinary, protected)
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn graph_admission_binds_final_geometry_and_build_only_for_protection() {
+        use crate::config::graph::{Mode, Preview};
+        let prepare =
+            |doc| Preview::prepare(serde_json::from_value(doc).unwrap(), None, CALIBRATION);
+        for rate in [44100, 48000] {
+            let (mut ordinary, mut protected) = graph_documents(rate);
+            assert!(prepare(ordinary.clone()).unwrap().plan().is_none());
+            for mode in [Some(Mode::Managed), None] {
+                protected["protection"]["mode"] = json!(mode);
+                let result = prepare(protected.clone());
+                if cfg!(feature = "threaded-alsa") {
+                    assert!(result.err().unwrap().to_string().contains("standard ALSA"));
+                } else if cfg!(camillafloat_f32) {
+                    assert!(result.err().unwrap().to_string().contains("f64"));
+                } else {
+                    let preview = result.unwrap();
+                    assert_eq!(preview.mode(), mode.or(Some(Mode::SignalOnly)));
+                    let plan = preview.plan().unwrap();
+                    assert_eq!(plan.geometry(), Geometry { rate, ..GEOMETRY });
+                    assert_eq!(plan.revision(), Revision::Corrected);
+                    assert_eq!(
+                        plan.required_frames(),
+                        if rate == 44100 { 88320 } else { 96000 }
+                    );
+                }
+            }
+            let stdout = json!({"type":"Stdout","channels":24,"format":"S16_LE"});
+            ordinary["devices"]["playback"] = stdout.clone();
+            protected["devices"]["playback"] = stdout;
+            assert!(prepare(ordinary).is_ok());
+            assert!(
+                prepare(protected)
+                    .err()
+                    .unwrap()
+                    .to_string()
+                    .contains("standard ALSA")
+            );
+        }
+        if !cfg!(any(feature = "threaded-alsa", camillafloat_f32)) {
+            let (_, mut doc) = graph_documents(32000);
+            doc["devices"]["chunksize"] = json!(128);
+            doc["devices"]["capture_samplerate"] = json!(44100);
+            doc["devices"]["resampler"] = json!({"type":"Synchronous"});
+            doc["devices"]["playback"]["channels"] = json!(5);
+            doc["mixers"]["out"]["channels"]["out"] = json!(5);
+            doc["protection"]["channels"] = json!(5);
+            let preview = prepare(doc).unwrap();
+            assert_eq!(
+                preview.plan().unwrap().geometry(),
+                Geometry {
+                    rate: 32000,
+                    block: 128,
+                    lanes: 5
+                }
+            );
+        }
+    }
+
+    #[cfg(all(
+        target_os = "linux",
+        not(feature = "threaded-alsa"),
+        not(camillafloat_f32)
+    ))]
+    #[test]
+    fn graph_edits_keep_the_installed_binding_until_explicit_retirement() {
+        use crate::config::graph::{Mode, Preview, Retirement};
+        let parse = |doc| serde_json::from_value(doc).unwrap();
+        for rate in [44100, 48000] {
+            let (ordinary, managed) = graph_documents(rate);
+            let mut run = Preview::prepare(parse(managed.clone()), None, CALIBRATION).unwrap();
+            let first = run.id();
+            let mut signal = managed;
+            signal["protection"].as_object_mut().unwrap().remove("mode");
+            let mut explicit = signal.clone();
+            explicit["protection"]["mode"] = json!("SignalOnly");
+            explicit["devices"]["target_level"] = json!(768);
+            for doc in [signal.clone(), explicit] {
+                let err = run.reload(parse(doc), None, CALIBRATION).unwrap_err();
+                assert!(err.to_string().contains("managed hold"));
+            }
+            let err = run
+                .set_value("/protection", signal["protection"].clone(), CALIBRATION)
+                .unwrap_err();
+            assert!(err.to_string().contains("managed hold"));
+            let expected = parameters(false);
+            for (patch, reason) in [
+                (json!({"protection":{"mode":null}}), "managed hold"),
+                (json!({"protection":{"mode":"SignalOnly"}}), "managed hold"),
+                (
+                    json!({"protection":null,"pipeline":ordinary["pipeline"]}),
+                    "remove the final guard",
+                ),
+                (
+                    json!({"protection":{"channels":5}}),
+                    "all 24 playback channels",
+                ),
+                (
+                    json!({
+                        "devices":{"target_level":768},
+                        "protection":{"parameters":{"policies":{"hf_peak":{"targets":["tw_l"]}}}}
+                    }),
+                    "coverage",
+                ),
+                (
+                    json!({"protection":{"parameters":{"policies":{"hf_peak":{"limit_dbfs":0.1}}}}}),
+                    "limit_dbfs",
+                ),
+                (
+                    json!({"devices":{"chunksize":65536}}),
+                    "processing capacity",
+                ),
+                (json!({"devices":{"chunksize":usize::MAX}}), "overflows"),
+            ] {
+                let err = run.patch(&patch, CALIBRATION).unwrap_err();
+                assert!(err.to_string().contains(reason), "{err}");
+                assert_eq!(run.id(), first);
+                assert_eq!(run.mode(), Some(Mode::Managed));
+                assert_eq!(run.plan().unwrap().parameters(), &expected);
+            }
+
+            let retired = |id| Retirement {
+                id,
+                output_retired: true,
+                commands_retired: true,
+                evidence_retired: true,
+                inhibited: true,
+            };
+            // A device restart must still preserve the guard and managed mode.
+            run.patch(
+                &json!({
+                    "devices":{
+                        "capture":{"type":"Stdin", "format":"S32_LE", "device":null,
+                            "link_volume_control":null, "link_mute_control":null, "stop_on_inactive":null},
+                        "enable_rate_adjust":true, "resampler":{"type":"Slip"}
+                    },
+                    "protection":{"parameters":{"policies":{"hf_peak":{"limit_dbfs":-1.0}}}}
+                }),
+                CALIBRATION,
+            )
+            .unwrap();
+            let second = run.id();
+            assert_ne!(second, first);
+            assert_eq!(run.mode(), Some(Mode::Managed));
+            assert!(matches!(
+                run.plan().unwrap().parameters().policies["hf_peak"],
+                Instance::Peak {
+                    limit_dbfs: -1.0,
+                    ..
+                }
+            ));
+            assert!(
+                run.restart(retired(second), parse(signal.clone()), None, CALIBRATION)
+                    .is_err()
+            );
+            run.stop();
+            assert!(
+                run.reload(parse(signal.clone()), None, CALIBRATION)
+                    .is_err()
+            );
+            let mut other = Preview::prepare(parse(signal.clone()), None, CALIBRATION).unwrap();
+            other
+                .set_value("/devices/target_level", json!(512), CALIBRATION)
+                .unwrap();
+            for proof in [
+                retired(first),
+                retired(other.id()),
+                Retirement {
+                    output_retired: false,
+                    ..retired(second)
+                },
+                Retirement {
+                    commands_retired: false,
+                    ..retired(second)
+                },
+                Retirement {
+                    evidence_retired: false,
+                    ..retired(second)
+                },
+                Retirement {
+                    inhibited: false,
+                    ..retired(second)
+                },
+            ] {
+                assert!(
+                    run.restart(proof, parse(signal.clone()), None, CALIBRATION)
+                        .is_err()
+                );
+                assert_eq!(run.id(), second);
+            }
+            run.restart(retired(second), parse(signal), None, CALIBRATION)
+                .unwrap();
+            assert_eq!(run.mode(), Some(Mode::SignalOnly));
+            assert!(
+                run.reload(parse(ordinary.clone()), None, CALIBRATION)
+                    .is_err()
+            );
+            run.stop();
+            run.restart(retired(run.id()), parse(ordinary), None, CALIBRATION)
+                .unwrap();
+            assert_eq!(run.mode(), None);
+            assert!(run.plan().is_none());
+        }
+    }
 }

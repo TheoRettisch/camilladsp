@@ -128,7 +128,7 @@ impl Plan {
     // BTreeMap order fixes destination indices and shared LF filter owners.
     // Peak has no history. Power limits can change without changing the EWMA.
     // For other policies require the same definition before reusing state.
-    pub(super) fn same_binding(&self, other: &Self) -> bool {
+    pub(crate) fn same_binding(&self, other: &Self) -> bool {
         self.geometry == other.geometry
             && self.calibration == other.calibration
             && self.revision == other.revision

@@ -251,7 +251,9 @@ fn apply_overrides(configuration: &mut Configuration) -> Res<()> {
             debug!("Apply override for samplerate: {rate}");
             configuration.devices.samplerate = rate_nonzero;
             let scaled_chunksize = if rate > cfg_rate {
-                cfg_chunksize * (rate as f32 / cfg_rate as f32).round() as usize
+                cfg_chunksize
+                    .checked_mul((rate as f32 / cfg_rate as f32).round() as usize)
+                    .ok_or_else(|| ConfigError::new("Overridden chunksize overflows"))?
             } else {
                 cfg_chunksize / (cfg_rate as f32 / rate as f32).round() as usize
             };
@@ -701,6 +703,14 @@ pub fn validate_config(
     conf: &mut Configuration,
     filename: Option<&str>,
 ) -> Result<ImpulseCache, Issues> {
+    validate_graph(conf, filename, None)
+}
+
+pub(crate) fn validate_graph(
+    conf: &mut Configuration,
+    filename: Option<&str>,
+    guard: Option<&crate::protection::Guard>,
+) -> Result<ImpulseCache, Issues> {
     let mut issues = Issues::new();
     let mut impulses = ImpulseCache::new();
     // pre-process by applying overrides and replacing tokens
@@ -713,8 +723,12 @@ pub fn validate_config(
     if let Some(fname) = filename {
         replace_relative_paths_in_config(conf, fname);
     }
+    let pipeline = match guard {
+        Some(guard) => Some(guard.validate(conf)?),
+        None => conf.pipeline.as_deref(),
+    };
     validate_devices(conf, &mut issues);
-    validate_pipeline(conf, &mut impulses, &mut issues);
+    validate_pipeline(conf, pipeline, &mut impulses, &mut issues);
     issues.nest_result(Vec::new(), fader::validate_fader_settings(conf));
     issues.into_result(impulses)
 }
@@ -774,15 +788,23 @@ fn validate_devices(conf: &Configuration, issues: &mut Issues) {
         issue_path!["devices", "resampler"],
         validate_resampler(&conf.devices.resampler),
     );
-    let target_level_limit = if matches!(conf.devices.playback, PlaybackDevice::Alsa { .. }) {
-        (4 + conf.devices.queuelimit()) * conf.devices.chunksize()
+    let extra_chunks = if matches!(conf.devices.playback, PlaybackDevice::Alsa { .. }) {
+        4
     } else {
-        (2 + conf.devices.queuelimit()) * conf.devices.chunksize()
+        2
     };
-
-    if conf.devices.target_level() > target_level_limit {
-        let msg = format!("target_level cannot be larger than {target_level_limit}");
-        issues.invalid(issue_path!["devices", "target_level"], msg);
+    match conf
+        .devices
+        .queuelimit()
+        .checked_add(extra_chunks)
+        .and_then(|n| n.checked_mul(conf.devices.chunksize()))
+    {
+        Some(limit) if conf.devices.target_level() > limit => {
+            let msg = format!("target_level cannot be larger than {limit}");
+            issues.invalid(issue_path!["devices", "target_level"], msg);
+        }
+        None => issues.invalid(issue_path!["devices"], "Playback buffer size overflows"),
+        _ => {}
     }
     if conf.devices.queuelimit() == 0 {
         issues.invalid(
@@ -1011,13 +1033,18 @@ fn validate_device_names(conf: &Configuration, issues: &mut Issues) {
 /// Each filter, mixer and processor is checked once, however many steps use it,
 /// and its issues are placed under its own definition. The channel counts are no
 /// longer known after a missing mixer, so they are not checked from there on.
-fn validate_pipeline(conf: &Configuration, impulses: &mut ImpulseCache, issues: &mut Issues) {
+fn validate_pipeline(
+    conf: &Configuration,
+    pipeline: Option<&[PipelineStep]>,
+    impulses: &mut ImpulseCache,
+    issues: &mut Issues,
+) {
     let mut num_channels = Some(conf.devices.capture.channels());
     let fs = conf.devices.samplerate();
     let mut checked_mixers = HashSet::new();
     let mut checked_filters = HashSet::new();
     let mut checked_processors = HashSet::new();
-    if let Some(pipeline) = &conf.pipeline {
+    if let Some(pipeline) = pipeline {
         for (idx, step) in pipeline.iter().enumerate() {
             match step {
                 PipelineStep::Mixer(step) => {
@@ -2064,5 +2091,56 @@ pipeline:
         );
         assert!(matches!(diff(&current, &new), ConfigChange::Pipeline));
         assert!(matches!(diff(&current, &current), ConfigChange::None));
+    }
+
+    #[test]
+    fn optional_guard_resolves_after_tokens_and_keeps_native_validation() {
+        use crate::protection::Graph;
+        let ordinary = with_filter("type: Gain\n    parameters: {gain: 3.0}");
+        let mut graph: Graph = yaml_serde::from_str(&ordinary).unwrap();
+        graph.validate(None).unwrap();
+        assert_eq!(graph.config, parse(&ordinary).unwrap());
+        assert!(graph.protection.is_none());
+
+        let protected = format!(
+            "{ordinary}  - {{type: Processor, name: guard_$channels$}}
+protection:
+  name: guard_2
+  channels: 2
+  parameters:
+    signals: {{left: {{lane: 0, role: tweeter}}}}
+    destinations: {{tw: left}}
+    policies: {{peak: {{kind: peak, targets: [tw], limit_dbfs: -1}}}}
+"
+        );
+        let mut graph: Graph = yaml_serde::from_str(&protected).unwrap();
+        graph.validate(None).unwrap();
+        // Neither the live loader nor a stripped ordinary graph can silently play it.
+        assert!(parse(&protected).is_err());
+        assert!(validate_config(&mut graph.config, None).is_err());
+        assert!(yaml_serde::from_str::<Graph>(&format!("{protected}typo: 1")).is_err());
+
+        let original = graph.config.pipeline.clone().unwrap();
+        let gain = original[0].clone();
+        let guard = original[1].clone();
+        let mut bypass = guard.clone();
+        let crate::config::PipelineStep::Processor(p) = &mut bypass else {
+            unreachable!()
+        };
+        p.bypassed = Some(true);
+        for (steps, reason) in [
+            (vec![gain.clone()], "Missing final guard"),
+            (vec![bypass.clone(), guard.clone()], "Duplicate guard"),
+            (vec![bypass], "cannot be bypassed"),
+            (vec![guard.clone(), gain], "must be the final step"),
+        ] {
+            graph.config.pipeline = Some(steps);
+            let error = graph.validate(None).err().unwrap().to_string();
+            assert!(error.contains(reason), "{error}");
+        }
+        graph.config.pipeline = Some(original);
+        graph.config.filters = None;
+        let error = graph.validate(None).err().unwrap().to_string();
+        assert!(error.contains("missing filter 'f'"), "{error}");
     }
 }

@@ -17,6 +17,9 @@
 //! The config types, loading and validation live in the `camilladsp-schema` crate.
 pub use camilladsp_schema::config::*;
 
+/// Device-free validation of optional protection and graph replacements.
+pub mod graph;
+
 /// Shorthand for [`FiniteF64::expect_finite`], for building config values in tests and in the
 /// filter builders that generate sections from constants.
 macro_rules! finite {

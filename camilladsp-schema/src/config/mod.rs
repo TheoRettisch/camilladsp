@@ -1936,5 +1936,6 @@ pub use self::utils::parse_config;
 pub use self::utils::playback_channel_labels;
 pub use self::utils::used_capture_channels;
 pub use self::utils::validate_config;
+pub(crate) use self::utils::validate_graph;
 pub use self::utils::validate_processor;
 pub use self::utils::validate_unused;
