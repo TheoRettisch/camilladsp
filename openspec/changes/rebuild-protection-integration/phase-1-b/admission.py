@@ -261,6 +261,10 @@ def marker(x, v, cfg):
     d.step("fir", delay=delay)
     queue = [[4, j, (j + 1) * 2**-16] for j in range(n)]
     length = {"queued": 0, "partial": 8, "cleared": 8}.get(v, n)
+    if v in ("partial", "cleared"):
+        # Replay the partial suffix later in the block, beyond the held input trace.
+        for j, marker in enumerate(reversed(queue[length:])):
+            marker[1] = 128 - j
     old = x.fault(cut + 6 * MS, put=queue[:length], trace=True)
     del queue[:length]
     x.event("input", dict(held=old["in4"], remaining=len(queue), delay=delay))

@@ -49,6 +49,9 @@ single W peer. Session, owner and plan authentication still need native review.
   and `pcm` for each converter control or sink offer in order. The latter two are recorder
   copies. No second full incident travels to W. Raw primary bytes including stamps are in the
   trip event. `inject` forces the early command or a deliberately incomplete serializer control.
+  The scorer joins TRIP and RESULT to events in order and checks retained digests and primary
+  stamps. In `trip-first` it also substitutes attempt 8 separately for the retrip producer
+  and the accepted RESET observer. Both substitutions must fail the comparison.
 * [44.1 kHz](capture/44100.page) and [48 kHz](capture/48000.page) retain the entire memory
   image of the first mixed incident. [Faults](capture/faults.ndjson) uses separate private
   copies seeded with the matching primary and frontier to isolate decoder failures. The
@@ -103,9 +106,11 @@ per-block report or worker queue on the detector path.
   Words 15–20 give reason, speaker, lane, polarity, diagnostic frame and generation. Words 21–22
   are final count and complete flag. Entries start at word 23 in speaker then reason order.
 * Each entry contains the six primary fields then first onset, latest onset, count and active
-  flag. For peak, excursion and model domain the diagnostic identifies the first hit. It can
-  precede the first fresh onset only at block start, with room for a clearance and a new rise.
-  W then requires the last report for that site in the same reset and attempt to have ended active.
+  flag. For peak, excursion and model domain the diagnostic identifies the first hit. A hit
+  continuing from the preceding sample cannot count as a fresh onset. A final-sample onset
+  must end active. A diagnostic before the first onset needs an earlier active report for the
+  same site, reset and attempt, plus room for clearance and a new rise. It must start the block
+  unless a model-domain violation skipped the initial travel evaluations.
   Signed DC uses 10/1 and 11/2 for reason/tag. The other signal reasons use tag 0.
   Speaker order is mid_l, mid_r, sub_a, sub_b, tw_l, tw_r. A final word folds words 2 through
   the last member with XOR and multiply modulo 2^64. Seven entries take 752 bytes, nine take 912,
@@ -117,12 +122,12 @@ per-block report or worker queue on the detector path.
 ## Work and checks
 
 The retained [probe identity](capture/binary.sha256) and [work samples](capture/cost.ndjson)
-belong to the replay with 80 scenarios and 20 injected checks per rate. Rebuilds record their
+belong to the replay with 81 scenarios and 22 injected checks per rate. Rebuilds record their
 own. Host measurements cover debug probe calls, JSON serialization, copies, scheduling and
-occasional FIR work. For the 362 selected calls per rate the maxima were 7691160 / 16773481 ns.
-These include very different paths. The driver used 4.578342 user and 1.361128 system seconds.
-Its children used 28.300688 and 2.936179. Voluntary/involuntary switches were 90674/37 and
-89984/462 respectively. Wake attribution, worst-case scheduling, urgent capacity under bursts,
+occasional FIR work. For the 364 selected calls per rate the maxima were 7516897 / 6459184 ns.
+These include very different paths. The driver used 3.861721 user and 1.388286 system seconds.
+Its children used 25.399722 and 2.828354. Voluntary/involuntary switches were 90709/9 and
+90019/149 respectively. Wake attribution, worst-case scheduling, urgent capacity under bursts,
 independent expiry, continuous actuator service and physical uncertainty remain unmeasured.
 
 On the original unmodified export, workspace formatting, all-target all-feature Clippy and

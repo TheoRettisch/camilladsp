@@ -174,12 +174,12 @@ class Trial:
         for i in range(count):
             t = self.base + (i * 256 * 10**9) // self.rate
             end = self.base + ((i + 1) * 256 * 10**9) // self.rate
-            q = {"held": True, "trace": trace}
+            q = {"held": True, "qualification": trace}
             if old and i == 1:
                 q["put"] = old
             row = self.d.block(t, **q)
             if trace:
-                peak = max(peak, *map(abs, row["in4"]))
+                peak = max(peak, row["peak4"])
             response = self.packet(self.d.progress(t, row, 1), end, quiet=True)
             if "denied" in response:
                 raise RuntimeError(response)
@@ -485,6 +485,10 @@ def occurrences(rate):
             x.simple(1, T)
             for i in range(128):
                 x.fault(T + (5 + 6 * i) * MS, fill=[[4, sign * 0.25]])
+    with Trial(rate, "excursion", "domain-prefix", 2) as x:
+        x.simple(1, T)
+        x.fault(T + 6 * MS, fill=[[4, 0.45]])
+        x.fault(T + 12 * MS, fill=[[4, -0.5]], put=[[4, 0, 0.6]])
     with Trial(rate, "peak", "cross-block", 1) as x:
         x.simple(1, T)
         x.fault(T + 6 * MS, put=[[0, 255, 1.0]])

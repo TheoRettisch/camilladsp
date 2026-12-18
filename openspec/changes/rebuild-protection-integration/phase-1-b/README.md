@@ -142,6 +142,12 @@ attribution under HOLD. No DC hardware release was attempted.
 In `peak/cross-block` the peak at 255 continued at 256, cleared at 257 and rose at 258. W
 verified diagnostic frame 256 with one fresh onset at 258, retained both latches and cancelled
 the earlier consent. A forged continuation without prior active evidence failed verification.
+W also rejected two altered reports with valid checksums and denied fresh consent. One counted
+256 again as a fresh onset. The other claimed a final onset at 511 and an inactive end.
+
+In `excursion/domain-prefix` lane 4 changed from 0.45 to −0.5 with 0.6 at frame 256. That
+sample exceeded the model domain, so travel evaluation resumed at 257. W verified diagnostic
+frame 257 and one fresh travel onset at 444 / 461.
 
 ## Output boundary and recovery
 
@@ -180,10 +186,11 @@ with lane 23 missing → **`51b87e`**. All three converted 18432 bytes without c
   The old marker reached held DSP [1024,1280). A real delayed FftConv returned all 17 markers
   on lane 4 at DSP [89856,90112) / [97536,97792). Queue and partial controls contaminated
   qualification by 17/65536 even with rebuilt FIR. Both `partial` and `cleared` started cleanup
-  with eight markers in FIR history and nine still queued. Rebuilding the FIR and clearing the
-  queue left zero old markers through qualification and the first block. The entire mock offer
-  [8192,8448) matched healthy conversion with the fresh lane 0 marker. An unresolved owner
-  blocked RESET. No cursor was inferred from another.
+  with eight markers in FIR history and nine still queued. The partial suffix reached offsets
+  120–128 in the first credited block. The probe measured all 256 lane 4 samples per block.
+  Rebuilding the FIR and clearing the queue left zero old markers through qualification and
+  the first block. The entire mock offer [8192,8448) matched healthy conversion with the fresh
+  lane 0 marker. An unresolved owner blocked RESET. No cursor was inferred from another.
 
 ## Historical return and open decisions
 

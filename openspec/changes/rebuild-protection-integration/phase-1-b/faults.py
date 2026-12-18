@@ -8,15 +8,22 @@ import struct
 import sys
 
 sys.path.insert(0, "CamillaWatchdog/evidence/phase-1-w-protocol-2026-12-17")
-from endpoint import Owner
+from endpoint import Owner, words
 
 ROOT = Path("capture")
 cfg = json.loads(Path(__file__).with_name("inputs.json").read_bytes())
 wire = [
     r
     for r in map(json.loads, lzma.open(ROOT / "wire.ndjson.xz"))
-    if r["case"] == "seven" and r["variant"] == "held"
+    if r["variant"] in ("held", "cross-block")
 ]
+
+
+def seal(v):
+    n = 0xCBF29CE484222325
+    for word in v[2:-1]:
+        n = ((n ^ word) * 1099511628211) % (2**64)
+    v[-1] = n
 
 
 def inject(data, kind):
@@ -63,15 +70,77 @@ def inject(data, kind):
     else:
         raise ValueError(kind)
     if kind != "corrupt":
-        n = 0xCBF29CE484222325
-        for word in v[2:-1]:
-            n = ((n ^ word) * 1099511628211) % (2**64)
-        v[-1] = n
+        seal(v)
     struct.pack_into("<%dQ" % len(v), data, 4096, *v)
 
 
+def peak_faults(rate):
+    # Replay the first report intact, then change only the second occurrence summary.
+    peak = [r for r in wire if r["rate"] == rate and r["case"] == "peak"]
+    stream = [r["stimulus"] for r in peak if "stimulus" in r]
+    raw = bytes.fromhex(next(r["retained"] for r in reversed(peak) if "retained" in r))
+    for name, summary in (
+        ("double-onset", [256, 258, 2, 0]),
+        ("inactive-final", [511, 511, 1, 0]),
+    ):
+        fd = os.memfd_create("peak")
+        os.ftruncate(fd, 69632)
+        os.pwrite(fd, b"B3RETAIN" + words([1, 69632, 16384, 4, 1, 1, 1, rate]), 0)
+        reader = os.open(f"/proc/self/fd/{fd}", os.O_RDONLY)
+        actor = Owner(reader, **stream[0]["setup"])
+        os.close(reader)
+        for q in stream[1:]:
+            if q["event"] == "trip":
+                n = actor.n + 1
+                slot = list(struct.unpack_from("<34Q", raw, 272 * (n - 1)))
+                if n == 2:
+                    slot[29:33] = summary
+                    seal(slot)
+                os.pwrite(fd, words(slot), 4096 + 16384 * (n - 1))
+                for i, value in ((16, n), (24, n), (40 + n, 1)):
+                    os.pwrite(fd, words([value]), i * 8)
+            if q["event"] == "ready" and actor.n == 2:
+                try:
+                    reply = actor.feed(**q)
+                except ValueError as exc:
+                    reply = str(exc)
+                break
+            actor.feed(**q)
+        t = q["t"]
+        consent = actor.feed("manual", t + 1, release=t + 1, token=102)
+        actor.mem.close()
+        os.close(fd)
+        print(
+            json.dumps(
+                dict(
+                    case="report",
+                    variant=name,
+                    rate=rate,
+                    role="W",
+                    binding=[1, 1, 2, 3],
+                    producer_attempt=slot[9],
+                    observer_attempt=actor.attempt,
+                    event="inspect",
+                    disposition=[reply, consent],
+                    source_ns=slot[13],
+                    observed_ns=[t, t],
+                    original_end_ns=slot[13] + 20000000,
+                    frames=slot[11:13],
+                    evidence="injected",
+                    input=words(slot).hex(),
+                    head=[2, 2, 0, 1],
+                ),
+                separators=(",", ":"),
+            )
+        )
+
+
 def replay(rate):
-    stream = [r["stimulus"] for r in wire if r["rate"] == rate and "stimulus" in r]
+    stream = [
+        r["stimulus"]
+        for r in wire
+        if r["rate"] == rate and r["case"] == "seven" and "stimulus" in r
+    ]
     original = bytearray((ROOT / f"{rate}.page").read_bytes())
     for name in cfg["report_faults"] + [
         "full",
@@ -157,3 +226,4 @@ def replay(rate):
 
 for rate in cfg["rates"]:
     replay(rate)
+    peak_faults(rate)

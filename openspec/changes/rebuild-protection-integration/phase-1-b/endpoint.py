@@ -186,15 +186,28 @@ class Owner:
             "inhibited": True,
         }
 
-    def previously_active(self, n, site):
+    def active_end(self, n, site):
         # A site can persist through intervening blocks without another report.
         for i in range(n - 1, self.cleared, -1):
             if self.primary[i][7:9] != self.primary[n][7:9]:
                 break
             for row in members(unpack(self.reports[i])):
                 if row[:4] == site:
-                    return bool(row[9])
-        return False
+                    return self.primary[i][11] if row[9] else None
+        return None
+
+    def domain_prefix(self, n, rows, travel, lo):
+        # Travel skips out-of-domain samples. The domain violation may itself persist.
+        site = (14, *travel[1:4])
+        domain = next((r for r in rows if r[:4] == site), None)
+        if domain is None:
+            return self.active_end(n, site) is not None
+        if domain[4] != lo:
+            return False
+        # A domain recurrence needs an in-domain evaluation before its first new rise.
+        if domain[6] != lo:
+            return domain[6] > travel[4]
+        return not domain[9] if domain[8] == 1 else domain[7] > travel[4]
 
     def verify(self, raw, n):
         require(192 <= len(raw) <= 10832, "extent")
@@ -227,12 +240,17 @@ class Owner:
                 require(first == last == hi and active, "window")
             else:
                 require(last < hi, "sample")
-                if r[0] in (1, 13, 14) and first != r[4]:
-                    # The diagnostic can precede a fresh rise only across hit, clear, hit.
-                    require(
-                        r[4] == lo and first >= lo + 2 and self.previously_active(n, r[:4]),
-                        "sample",
-                    )
+                if r[0] in (1, 13, 14):
+                    previous = self.active_end(n, r[:4])
+                    require(active or last < hi - 1, "terminal")
+                    # An adjacent active sample cannot clear and rise at the boundary.
+                    require(first != lo or previous != lo, "persistence")
+                    if first != r[4]:
+                        require(previous is not None and first >= r[4] + 2, "sample")
+                        require(
+                            r[4] == lo or (r[0] == 13 and self.domain_prefix(n, rows, r, lo)),
+                            "sample",
+                        )
         return rows
 
     def inspect(self, t):

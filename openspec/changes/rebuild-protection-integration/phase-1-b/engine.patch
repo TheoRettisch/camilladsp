@@ -167,7 +167,7 @@
              "bind" => dsp.bind_recovery(recovery),
              "save" => saved = dsp.incident().cloned(),
              "reset" => row["applied"] = json!(dsp.reset(saved.as_ref().unwrap())),
-@@ -125,10 +127,27 @@
+@@ -125,10 +127,29 @@
                      Main::Observable
                  };
                  let frames = if q["invalid"] == "partial" { 255 } else { 256 };
@@ -193,11 +193,13 @@
 +                    if let Some(bytes) = capture::convert(out, a, frames, q["ignore"] == true) {
 +                        row["pcm"] = json!(bytes);
 +                    }
++                } else if q["qualification"] == true {
++                    row["peak4"] = json!(before[4].iter().fold(0.0_f64, |p, x| p.max(x.abs())));
 +                } else if q["trace"] == true {
                      row["in4"] = json!(&before[4][..17]);
                      row["out4"] = json!(&a[4][..17]);
                  }
-@@ -149,7 +168,7 @@
+@@ -149,7 +170,7 @@
                  "generation":i.generation().0,"continuity":i.continuity(),"complete":i.complete()});
          }
          for (d, h) in dsp.plan.destinations.iter().zip(&dsp.history) {

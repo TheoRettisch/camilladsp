@@ -1,6 +1,6 @@
 """Offline semantic comparison. No endpoint imports."""
 
-from collections import defaultdict
+from collections import defaultdict, deque
 from hashlib import sha256
 import json
 import lzma
@@ -11,6 +11,10 @@ import struct
 expected = json.loads(Path(__file__).with_name("expected.json").read_bytes())
 root = Path("capture")
 events = defaultdict(list)
+exchanges = defaultdict(deque)
+retained = {}
+stamps = {}
+observer = defaultdict(lambda: 8)
 pcm = defaultdict(list)
 pending = {}
 source_ends = {}
@@ -21,8 +25,28 @@ def key(r):
     return r["rate"], r["case"], r["variant"]
 
 
+def matching_attempts(wire, event):
+    return (
+        wire["producer_attempt"] == event["producer_attempt"]
+        and wire["observer_attempt"] == event["observer_attempt"]
+    )
+
+
+def exchange(wire, name):
+    event = exchanges[key(wire)].popleft()
+    assert event["event"] == name and event["observed_ns"] == [wire["stimulus"]["t"]] * 2
+    assert wire["reply"] == event["disposition"] and matching_attempts(wire, event)
+    if key(wire)[1:] == ("reset-order", "trip-first"):
+        if name == "trip" and event["generation"] == 2:
+            assert not matching_attempts(wire | {"producer_attempt": 8}, event)
+        if name == "result" and wire["reply"]["op"] == 24:
+            assert not matching_attempts(wire | {"observer_attempt": 8}, event)
+
+
 for r in map(json.loads, (root / "events.ndjson").open()):
     events[key(r)].append(r)
+    if r["event"] in ("trip", "result"):
+        exchanges[key(r)].append(r)
     if r["event"] == "result":
         assert r["observed_ns"][1] < r["original_end_ns"] == r["source_ns"] + 30 * ms
         if "attempt" in r["disposition"]:
@@ -33,18 +57,33 @@ for r in map(json.loads, (root / "events.ndjson").open()):
     if r["event"] == "trip":
         assert r["original_end_ns"] == r["source_ns"] + 20 * ms
         if r["generation"] <= 4:
-            assert (
-                r["producer_attempt"] == struct.unpack_from("<Q", bytes.fromhex(r["stamp"]), 72)[0]
-            )
+            stamp = bytes.fromhex(r["stamp"])
+            assert r["producer_attempt"] == struct.unpack_from("<Q", stamp, 72)[0]
+            stamps[key(r), r["generation"]] = stamp[8:]
 
 for r in map(json.loads, lzma.open(root / "wire.ndjson.xz")):
     k = key(r)
     if "pcm" in r:
         pcm[k].append(bytes.fromhex(r["pcm"]))
     q = r.get("stimulus", {})
+    if q.get("event") == "trip":
+        exchange(r, "trip")
+    if q.get("event") == "ready" and "digest" in r["reply"]:
+        retained[k, r["seq"]] = r
+    if "retained" in r:
+        ready = retained.pop((k, r["seq"]))
+        data = bytes.fromhex(r["retained"])
+        assert matching_attempts(r, ready)
+        assert sha256(struct.pack("<Q", 1) + data).hexdigest() == ready["reply"]["digest"]
+        for rows in ready["reply"]["members"]:
+            attempt, generation = struct.unpack_from("<QQ", data, 72)
+            assert attempt == r["producer_attempt"] and data[8:168] == stamps[k, generation]
+            data = data[192 + 80 * len(rows) :]
+        assert not data
     if q.get("event") == "command" and isinstance(r["reply"], str):
         data = bytes.fromhex(r["reply"])
         v = struct.unpack("<28Q", data)
+        assert v[18] == r["observer_attempt"] == r["producer_attempt"]
         assert v[13] == q["t"] and v[20] == q["t"] + 30 * ms
         verb = q["verb"]
         end = q["t"] + (10 if verb == 3 else 30) * ms
@@ -57,6 +96,7 @@ for r in map(json.loads, lzma.open(root / "wire.ndjson.xz")):
         data = bytes.fromhex(r["lost"] if "lost" in r else q["raw"])
         kind = struct.unpack_from("<Q", data, 24)[0]
         if kind in (3, 6):
+            assert r["producer_attempt"] == struct.unpack_from("<Q", data, 136)[0]
             source, _, end = struct.unpack_from("<3Q", data, 104)
             assert end == source + 30 * ms
             source_ends[k, kind] = end
@@ -67,7 +107,12 @@ for r in map(json.loads, lzma.open(root / "wire.ndjson.xz")):
             assert request[96:112] == data[96:112]
             if "lost" in r:
                 assert k[2] in ("lost-result", "timeout")
-assert not pending
+            else:
+                exchange(r, "result")
+                if "attempt" in r["reply"]:
+                    observer[k] = r["producer_attempt"]
+    assert r["observer_attempt"] == observer[k]
+assert not pending and not retained and not any(exchanges.values())
 
 
 def check(rate):
@@ -217,6 +262,13 @@ def check(rate):
     final = one("peak", "cross-block")
     assert one("peak", "cross-block", "manual") and not final["consent"]
     assert final["latched"] == [1, 2] and not final["critical"]
+    initial, recurrence = get("excursion", "domain-prefix", "ready")[-1]["members"]
+    assert initial[-1][0] == 13 and initial[-1][-1] == 1
+    rise = 444 if rate == 44100 else 461
+    assert recurrence == [
+        [13, 3, 4, 0, 257, 2, rise, rise, 1, 1],
+        [14, 3, 4, 0, 256, 2, 256, 256, 1, 0],
+    ]
     cap = one("peak", "three", "capacity")
     assert cap["loss"] == 1 and cap["head"] == 4 and one("peak", "three")["critical"]
     assert (
