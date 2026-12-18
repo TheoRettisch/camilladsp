@@ -25,10 +25,17 @@ for r in map(json.loads, (root / "events.ndjson").open()):
     events[key(r)].append(r)
     if r["event"] == "result":
         assert r["observed_ns"][1] < r["original_end_ns"] == r["source_ns"] + 30 * ms
+        if "attempt" in r["disposition"]:
+            assert r["observer_attempt"] == r["disposition"]["attempt"]
     if r["event"] == "snapshot":
         assert not r["disposition"]["hardware"]
+        assert r["observer_attempt"] == r["disposition"]["attempt"]
     if r["event"] == "trip":
         assert r["original_end_ns"] == r["source_ns"] + 20 * ms
+        if r["generation"] <= 4:
+            assert (
+                r["producer_attempt"] == struct.unpack_from("<Q", bytes.fromhex(r["stamp"]), 72)[0]
+            )
 
 for r in map(json.loads, lzma.open(root / "wire.ndjson.xz")):
     k = key(r)
@@ -54,6 +61,7 @@ for r in map(json.loads, lzma.open(root / "wire.ndjson.xz")):
             assert end == source + 30 * ms
             source_ends[k, kind] = end
         if kind == 2:
+            assert r["producer_attempt"] == struct.unpack_from("<Q", data, 160)[0]
             request = pending.pop(k)
             assert data[208:] == sha256(request).digest()
             assert request[96:112] == data[96:112]
@@ -164,6 +172,15 @@ def check(rate):
         c = "reset-order"
         final = one(c, v)
         assert not final["open"]
+        if v in expected["later"] + expected["unknown"]:
+            (application,) = records(c, v, "application")
+            (retrip,) = records(c, v, "retrip")
+            _, trip = records(c, v, "trip")
+            assert (application["producer_attempt"], application["observer_attempt"]) == (9, 8)
+            for row in (retrip, trip):
+                assert row["producer_attempt"] == 9
+                assert row["observer_attempt"] == (9 if v == "result-first" else 8)
+            assert final["attempt"] == (8 if v in expected["unknown"] else 9)
         if v in expected["unknown"]:
             assert final["critical"] and final["unsettled"] == 24 and not final["consent"]
             continue
@@ -192,6 +209,14 @@ def check(rate):
         one("power", "missing-update")["critical"] and not one("power", "missing-update")["consent"]
     )
     assert get("peak", "three", "ready")[0]["members"][0][0][6:] == [17, 23, 3, 0]
+    cross = get("peak", "cross-block", "ready")[-1]["members"]
+    assert cross == [
+        [[1, 4, 0, 0, 255, 1, 255, 255, 1, 1]],
+        [[1, 4, 0, 0, 256, 2, 258, 258, 1, 0]],
+    ]
+    final = one("peak", "cross-block")
+    assert one("peak", "cross-block", "manual") and not final["consent"]
+    assert final["latched"] == [1, 2] and not final["critical"]
     cap = one("peak", "three", "capacity")
     assert cap["loss"] == 1 and cap["head"] == 4 and one("peak", "three")["critical"]
     assert (
@@ -283,10 +308,15 @@ def check(rate):
         if v in ("partial", "queued"):
             assert one("marker", v, "qualification-marker") == 17 / 65536
         if v == "cleared":
+            before = one("marker", v, "input")
+            assert before == one("marker", "partial", "input") and before["remaining"] == 9
+            assert all(math.isclose(before["held"][i - 1], i / 65536) for i in range(1, 9))
+            assert one("marker", v, "cleanup")["queue"] == 0
             assert (
                 one("marker", v, "qualification-marker") == 0
                 and one("marker", v, "offer")["marker"] == "ae4701"
             )
+            assert pcm[rate, "marker", v] == pcm[rate, "converter", "healthy"]
     for v in ("healthy", "known", "hidden", "missed-notice"):
         assert get("hidden-loss", v, "attempt") == [
             v != "known",

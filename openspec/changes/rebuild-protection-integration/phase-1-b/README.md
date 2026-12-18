@@ -18,7 +18,8 @@ to capture disposal. C must establish that bound before D can rely on a clean in
 
 ## Exact exchange
 
-Read [events](capture/events.ndjson) by rate, case, variant, attempt and event in file order.
+Read [events](capture/events.ndjson) by rate, case and variant in file order. Each row gives
+the DSP producer attempt and the attempt confirmed by the Watchdog observer.
 D is the scratch DSP endpoint. Its Rust probe evaluates real binary64 candidates. W is a separate
 private Python process with its own catalog, reader, command builder and state machine. Only W
 issues managed commands. The driver supplies samples, external observations and delivery order.
@@ -123,8 +124,8 @@ consent.
 | Variant | Independent W disposition |
 |---|---|
 | before | Right peak at u+7.3 ms preceded application. REJECTED 5, reset 4, both latches, actual frame 89088 / 96768. |
-| result-first | Applied at 88832 / 96512. Receipt u+8.5 ms, new left peak u+9 ms. Reset 5 once, latch 2. |
-| trip-first | Same application and source. W saw trip 2 at u+11 ms then APPLIED at u+12 ms. Same result and latch. |
+| result-first | Applied at 88832 / 96512. Receipt u+8.5 ms, new left peak u+9 ms. Both on attempt 9 at retrip. Reset 5 once, latch 2. |
+| trip-first | Same application and source. W saw trip 2 from attempt 9 at u+11 ms while still on 8. APPLIED at u+12 ms advanced W to 9. Same result and latch. |
 | shifted | Trip source u+10 ms, delivery u+12 ms. End u+30 ms. The +9 ms cases retain u+29 ms. |
 | unknown-order / timeout | Equal modeled times or lost result through equality. Both restrictions retained, critical, 24 unsettled. |
 | subset | W serializer negative control omitted the assessment. REJECTED 4, reset 4, latch 1. |
@@ -137,6 +138,10 @@ cancelled. Pulses at 0 versus 0 and 105 gave counts 1 and 2, both inactive. Peak
 gave first 17, last 23, count 3, inactive. Positive and negative tweeter peaks had identical
 digests per lane. Signed DC at sub_a used tags 1 and 2 at 32768. The two DC histories test
 attribution under HOLD. No DC hardware release was attempted.
+
+In `peak/cross-block` the peak at 255 continued at 256, cleared at 257 and rose at 258. W
+verified diagnostic frame 256 with one fresh onset at 258, retained both latches and cancelled
+the earlier consent. A forged continuation without prior active evidence failed verification.
 
 ## Output boundary and recovery
 
@@ -174,10 +179,11 @@ with lane 23 missing → **`51b87e`**. All three converted 18432 bytes without c
   1 ms service limit supplies no grace. The strict acceptance check remains **unproved**.
   The old marker reached held DSP [1024,1280). A real delayed FftConv returned all 17 markers
   on lane 4 at DSP [89856,90112) / [97536,97792). Queue and partial controls contaminated
-  qualification by 17/65536 even with rebuilt FIR. Those negative controls deliberately omitted
-  disposal. Clearing both produced zero marker through qualification and the first block, with
-  the fresh lane 0 marker intact at mock output [8192,8448). An unresolved owner blocked RESET.
-  No cursor was inferred from another.
+  qualification by 17/65536 even with rebuilt FIR. Both `partial` and `cleared` started cleanup
+  with eight markers in FIR history and nine still queued. Rebuilding the FIR and clearing the
+  queue left zero old markers through qualification and the first block. The entire mock offer
+  [8192,8448) matched healthy conversion with the fresh lane 0 marker. An unresolved owner
+  blocked RESET. No cursor was inferred from another.
 
 ## Historical return and open decisions
 

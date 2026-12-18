@@ -5,7 +5,7 @@
   "off_start_ns":15000000,
   "off_end_ns":115000000,
   "plans":[1,2,3,4,5],
-  "report_faults":["missing","torn","corrupt","wrong-site","wrong-lane","bad-tag","count-overflow","bad-latest","wrong-assessment","wrong-owner","absent-primary","omit","duplicate","superseded"],
+  "report_faults":["missing","torn","corrupt","wrong-site","wrong-lane","bad-tag","count-overflow","bad-latest","false-continuation","wrong-assessment","wrong-owner","absent-primary","omit","duplicate","superseded"],
   "backend":{"hidden":24000000,"attempt":24500000,"notice":24800000,"authorization":24900000,"cut":25000000,"return":25100000,"first":256,"count":17,"offered":256},
   "partial":["continuous","xrun","suspend","padding","replacement","unknown","veto"],
   "invalid":["missing","inf","max","partial"]

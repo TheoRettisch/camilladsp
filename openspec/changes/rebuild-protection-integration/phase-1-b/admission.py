@@ -260,7 +260,7 @@ def marker(x, v, cfg):
     delay = (math.ceil(2 * x.rate / 256) + 2) * 256
     d.step("fir", delay=delay)
     queue = [[4, j, (j + 1) * 2**-16] for j in range(n)]
-    length = {"queued": 0, "partial": 8}.get(v, n)
+    length = {"queued": 0, "partial": 8, "cleared": 8}.get(v, n)
     old = x.fault(cut + 6 * MS, put=queue[:length], trace=True)
     del queue[:length]
     x.event("input", dict(held=old["in4"], remaining=len(queue), delay=delay))

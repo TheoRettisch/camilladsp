@@ -64,6 +64,10 @@ def unpack(raw):
     return struct.unpack("<%dQ" % (len(raw) // 8), raw)
 
 
+def members(v):
+    return [v[j : j + 10] for j in range(23, len(v) - 1, 10)]
+
+
 class Owner:
     def __init__(self, fd, rate, binding, inc, plan, backend="standard", capacity=69632):
         self.rate, self.b, self.inc = rate, binding, inc
@@ -182,6 +186,16 @@ class Owner:
             "inhibited": True,
         }
 
+    def previously_active(self, n, site):
+        # A site can persist through intervening blocks without another report.
+        for i in range(n - 1, self.cleared, -1):
+            if self.primary[i][7:9] != self.primary[n][7:9]:
+                break
+            for row in members(unpack(self.reports[i])):
+                if row[:4] == site:
+                    return bool(row[9])
+        return False
+
     def verify(self, raw, n):
         require(192 <= len(raw) <= 10832, "extent")
         v = unpack(raw)
@@ -194,7 +208,7 @@ class Owner:
         for word in v[2:-1]:
             check = ((check ^ word) * 1099511628211) & MASK
         require(check == v[-1], "checksum")
-        rows = [v[j : j + 10] for j in range(23, len(v) - 1, 10)]
+        rows = members(v)
         keys = [(r[1], r[0]) for r in rows]
         require(keys == sorted(set(keys)) and v[15:21] in [r[:6] for r in rows], "order/primary")
         lo, hi = v[11:13]
@@ -212,7 +226,13 @@ class Owner:
             if r[0] in (4, 8, 10, 11):
                 require(first == last == hi and active, "window")
             else:
-                require(last < hi and (r[0] not in (1, 13, 14) or first == r[4]), "sample")
+                require(last < hi, "sample")
+                if r[0] in (1, 13, 14) and first != r[4]:
+                    # The diagnostic can precede a fresh rise only across hit, clear, hit.
+                    require(
+                        r[4] == lo and first >= lo + 2 and self.previously_active(n, r[:4]),
+                        "sample",
+                    )
         return rows
 
     def inspect(self, t):

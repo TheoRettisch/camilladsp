@@ -39,6 +39,9 @@ def inject(data, kind):
         v[31] = 129
     elif kind == "bad-latest":
         v[30] += 1
+    elif kind == "false-continuation":
+        # Claim excursion at block start before its onset, with no prior incident.
+        v[77] = v[11]
     elif kind == "wrong-assessment":
         v[11] += 256
     elif kind == "wrong-owner":
@@ -133,7 +136,8 @@ def replay(rate):
                     rate=rate,
                     role="W",
                     binding=[2, 1, 2, 3],
-                    attempt=8,
+                    producer_attempt=struct.unpack_from("<Q", original, 4096 + 9 * 8)[0],
+                    observer_attempt=actor.attempt,
                     event="inspect",
                     disposition=reply,
                     source_ns=primary["t"] - 500000 if kind == "report" else t,

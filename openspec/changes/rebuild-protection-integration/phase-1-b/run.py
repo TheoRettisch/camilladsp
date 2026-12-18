@@ -30,7 +30,8 @@ def emit(out, data):
 class Trial:
     def __init__(self, rate, case, variant, b=2, inc=1, normal=False, alter=None):
         self.rate = rate
-        self.key = dict(rate=rate, case=case, variant=variant, binding=[b, inc, 2, 3], attempt=8)
+        self.trial = dict(rate=rate, case=case, variant=variant, binding=[b, inc, 2, 3])
+        self.observer_attempt = INPUT["stream"]["attempt"]
         self.d = DSP(rate, b, inc, normal)
         self.w = subprocess.Popen(
             [sys.executable, "-B", PEER / "endpoint.py", str(self.d.reader)],
@@ -47,6 +48,12 @@ class Trial:
         self.setup = self.call("setup", T, setup=setup, guard=CFG["guard_ns"])
         self.event("binding", self.setup, role="W")
         self.base = None
+
+    @property
+    def key(self):
+        return dict(
+            self.trial, producer_attempt=self.d.attempt, observer_attempt=self.observer_attempt
+        )
 
     def pcm(self, data):
         emit(raw, dict(self.key, pcm=data.hex()))
@@ -86,6 +93,8 @@ class Trial:
         self.w.stdin.write(json.dumps(q).encode() + b"\n")
         self.w.stdin.flush()
         out = json.loads(self.w.stdout.readline())
+        if event == "packet" and isinstance(out, dict) and "attempt" in out:
+            self.observer_attempt = out["attempt"]
         self.index += 1
         emit(raw, dict(self.key, seq=self.index, stimulus=q, reply=out))
         return out
@@ -144,8 +153,6 @@ class Trial:
 
     def packet(self, packet, t, event="result", quiet=False):
         reply = self.call("packet", t, raw=packet.hex())
-        if event == "result" and "attempt" in reply:
-            self.key["attempt"] = reply["attempt"]
         if not quiet:
             source, commit, end = struct.unpack_from("<3Q", packet, 104)
             self.event(event, reply, role="W", source=source, end=end, commit_ns=commit)
@@ -478,6 +485,12 @@ def occurrences(rate):
             x.simple(1, T)
             for i in range(128):
                 x.fault(T + (5 + 6 * i) * MS, fill=[[4, sign * 0.25]])
+    with Trial(rate, "peak", "cross-block", 1) as x:
+        x.simple(1, T)
+        x.fault(T + 6 * MS, put=[[0, 255, 1.0]])
+        x.local("off", T + 7 * MS)
+        x.consent(T + 8 * MS)
+        x.fault(T + 12 * MS, put=[[0, 0, 1.0], [0, 2, 1.0]])
     with Trial(rate, "peak", "three", 1) as x:
         x.simple(1, T)
         x.fault(T + 6 * MS, put=[[0, j, 1.0] for j in (17, 20, 23)])

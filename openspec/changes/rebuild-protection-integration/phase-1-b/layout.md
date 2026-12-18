@@ -27,8 +27,9 @@ single W peer. Session, owner and plan authentication still need native review.
 ## Reading the artifacts
 
 * [Events](capture/events.ndjson) has role, binding [plan, incarnation, pipeline, backend],
-  attempt, original case, variant, rate, event and disposition. Group by rate, case and variant
-  before following attempt changes. A snapshot is W's last known state. Raw engine reset 0 → 1
+  original case, variant, rate, event and disposition. Group by rate, case and variant.
+  On events and wire rows, `producer_attempt` follows D at application and `observer_attempt`
+  follows W on accepted receipt. A snapshot is W's last known state. Raw engine reset 0 → 1
   is mapped to session 4 → 5. W credit counts only eligible OBSERVE blocks, independently of
   local NORMAL observations. In the scripts `off` means continuous independent inhibition,
   confirmed protective mute and settled prerequisites supplied by the fixture. The explicit
@@ -102,7 +103,10 @@ per-block report or worker queue on the detector path.
   Words 15–20 give reason, speaker, lane, polarity, diagnostic frame and generation. Words 21–22
   are final count and complete flag. Entries start at word 23 in speaker then reason order.
 * Each entry contains the six primary fields then first onset, latest onset, count and active
-  flag. Signed DC uses 10/1 and 11/2 for reason/tag. The other signal reasons use tag 0.
+  flag. For peak, excursion and model domain the diagnostic identifies the first hit. It can
+  precede the first fresh onset only at block start, with room for a clearance and a new rise.
+  W then requires the last report for that site in the same reset and attempt to have ended active.
+  Signed DC uses 10/1 and 11/2 for reason/tag. The other signal reasons use tag 0.
   Speaker order is mid_l, mid_r, sub_a, sub_b, tw_l, tw_r. A final word folds words 2 through
   the last member with XOR and multiply modulo 2^64. Seven entries take 752 bytes, nine take 912,
   and the full 133-entry reserve takes 10832. The 256-sample fixture caps onsets at 128.
@@ -113,12 +117,12 @@ per-block report or worker queue on the detector path.
 ## Work and checks
 
 The retained [probe identity](capture/binary.sha256) and [work samples](capture/cost.ndjson)
-belong to the replay with 79 scenarios and 19 injected checks per rate. Rebuilds record their
+belong to the replay with 80 scenarios and 20 injected checks per rate. Rebuilds record their
 own. Host measurements cover debug probe calls, JSON serialization, copies, scheduling and
-occasional FIR work. For the 360 selected calls per rate the maxima were 7002000 / 7507349 ns.
-These include very different paths. The driver used 3.691959 user and 1.250684 system seconds.
-Its children used 25.315912 and 2.561578. Voluntary/involuntary switches were 90620/16 and
-89981/136 respectively. Wake attribution, worst-case scheduling, urgent capacity under bursts,
+occasional FIR work. For the 362 selected calls per rate the maxima were 7691160 / 16773481 ns.
+These include very different paths. The driver used 4.578342 user and 1.361128 system seconds.
+Its children used 28.300688 and 2.936179. Voluntary/involuntary switches were 90674/37 and
+89984/462 respectively. Wake attribution, worst-case scheduling, urgent capacity under bursts,
 independent expiry, continuous actuator service and physical uncertainty remain unmeasured.
 
 On the original unmodified export, workspace formatting, all-target all-feature Clippy and
