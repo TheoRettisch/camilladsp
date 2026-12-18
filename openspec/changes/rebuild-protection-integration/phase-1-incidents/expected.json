@@ -1,0 +1,13 @@
+{
+  "44100":{"N":88576,"u":3014526077,"ceiling":1808},
+  "48000":{"N":96256,"u":3011333333,"ceiling":1968},
+  "peaks":{"0":"tw_l","1":"tw_r"},
+  "mixed":[["long_power","mid_l","n",2],["long_power","sub_a","l",4],["short_power","sub_a","s",4],["short_power","sub_b","s",4],["excursion","sub_b","x",4],["rms","sub_a","r",4],["peak","tw_l","peak",0]],
+  "primary":["peak","tw_l","peak",0,7,1],
+  "dc":[[1,32768],[2,32768]],
+  "reset":{"exact":1,"omit":2,"substitute":2,"overflow":2,"consent":2,"loss":2,"coalesced":2},
+  "prior_consent":{"persistent":true,"recurrence":false,"gap":false,"masked":false},
+  "eligible_input_only":["before","during","ordinary"],
+  "stale_effect_allowed":false,
+  "hardware_release":false
+}

@@ -1,0 +1,27 @@
+{
+  "domain":["b1","n1","MONOTONIC"], "origin_ns":1000000000, "rates_hz":[44100,48000],
+  "stream":{"incarnation":1,"pipeline":2,"backend":3,"reset":4,"selection":5,"transaction":6,"holder":7,"attempt":8,"policy":9,"edit":10,"proof":11,"demand":12,"item":"X","revision":13,"cursor":0,"destination":14},
+  "mixed":{
+    "peak":{"kind":"peak","targets":["tw_l"],"limit_dbfs":-6.0},
+    "r":{"kind":"rms","targets":["sub_a"],"limit_dbfs":-12.0,"hold_s":0.001},
+    "s":{"kind":"short_power","targets":["sub_a","sub_b"],"limit_dbfs":-20.0,"tau_s":0.005},
+    "l":{"kind":"long_power","targets":["sub_a"],"limit_dbfs":-25.0,"tau_s":0.01},
+    "x":{"kind":"excursion","targets":["sub_b"]},
+    "m":{"kind":"short_power","targets":["mid_l"],"limit_dbfs":-10.0,"tau_s":0.002},
+    "n":{"kind":"long_power","targets":["mid_l"],"limit_dbfs":-20.0,"tau_s":0.01}
+  },
+  "dc":{"d":{"kind":"signed_dc","targets":["sub_a"],"limit_fs":0.125,"window_blocks":64,"same_sign_windows":2}},
+  "power":{"s":{"kind":"short_power","targets":["tw_l"],"limit_dbfs":-20.0,"tau_s":0.005}},
+  "mixed_samples":{"put":[[0,7,0.9]],"fill":[[2,0.28],[4,0.45]]},
+  "peaks":[[0,17,1.0],[0,17,-1.0],[1,17,1.0],[1,17,-1.0]],
+  "retrip_source_ns":[9000000,10000000], "retrip_delivery_ns":11000000,
+  "write_ns":{"validation":24800000,"authorization":24900000,"dispatch":24950000,"detection":25000000,"return":25100000,"notification":25200000,"receipt":25300000,"reset_request":26000000},
+  "write_forks":{
+    "during":{}, "before":{"dispatch":25050000}, "avoidable":{"dispatch":null,"return":null,"receipt":null},
+    "ordinary":{"ordinary":25010000}, "equal":{"authorization":25000000,"dispatch":25050000},
+    "missing-lane":{"invalid":"missing"}, "infinity":{"invalid":"inf"}, "overflow":{"invalid":"max"},
+    "short":{"invalid":"partial"}, "stalled":{"stall":true,"notification":null}, "unverified":{"mask":8388607},
+    "competing":{"optical":25000000}, "turnover":{"destination":25000000},
+    "late":{"return":26100000,"receipt":26200000}, "suspended":{"notification":null,"return":null,"receipt":null}
+  }
+}
