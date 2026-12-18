@@ -1,6 +1,6 @@
 """One private S24_3_LE sink. No ALSA device calls."""
 
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from hashlib import sha256
 import math
 import os
@@ -10,50 +10,39 @@ STRIDE = 24 * 3
 MS = 1000000
 
 
-@dataclass(frozen=True)
-class Block:
-    pcm: bytes
-    epoch: tuple
-    start: int
-    assessed: int
-    source: int
-    until: int
-
-
 class Sink:
     def __init__(self, x):
         self.x = x
         self.end = self.paid = 8192
+        self.next_dsp = x.d.open_floor
         self.expected = self.pending = None
         self.frozen = None
         self.unknown = False
         self.consumed = 8192
 
-    def binding(self):
-        d = self.x.d
-        return d.inc, d.binding, d.rate, 2, 3, d.reset, d.attempt, 10, "standard"
-
     def stage(self, row, t):
         d = self.x.d
+        block, d.candidate = d.candidate, None
         if not (
             self.frozen is None
             and d.open
+            and block is not None
+            and block.epoch == d.epoch()
+            and block.source <= t < block.until
+            and block.assessed == self.next_dsp
             and row
             and row.get("output") == "Candidate"
             and not row.get("incident")
             and "pcm" in row
-            and row["state"]["end"] == d.end
+            and row["state"]["end"] == d.end == block.assessed + 256
+            and block.pcm == bytes.fromhex(row["pcm"])
+            and len(block.pcm) == 256 * STRIDE
+            and not self.expected
+            and not self.pending
         ):
             self.stop()
             return None
-        pcm, d.candidate = d.candidate, None
-        if pcm is None or pcm != bytes.fromhex(row["pcm"]):
-            self.stop()
-            return None
-        if len(pcm) != 256 * STRIDE or self.expected or self.pending:
-            self.stop()
-            return None
-        self.expected = Block(pcm, self.binding(), self.end, d.end - 256, t, t + 30 * MS)
+        self.expected = replace(block, start=self.end)
         return self.expected
 
     def stop(self):
@@ -68,7 +57,7 @@ class Sink:
             or block != (self.pending or self.expected)
             or (
                 not d.open
-                or self.binding() != block.epoch
+                or d.epoch() != block.epoch
                 or self.unknown
                 or block.start != self.paid
                 or t < block.source
@@ -84,6 +73,7 @@ class Sink:
             return
         if self.expected:
             self.end += 256
+            self.next_dsp += 256
             self.expected = None
         data = block.pcm
         if count is None:
@@ -134,9 +124,9 @@ class Sink:
 def service(x):
     x.start()
     x.window(math.ceil(2 * x.rate / 256) + 1)
-    u, row = x.decisive({"put": [[0, 37, 0.01]], "pcm": True})
+    _, row = x.decisive({"put": [[0, 37, 0.01]], "pcm": True})
     sink = Sink(x)
-    sink.offer(sink.stage(row, u + 5 * MS), x.now, 256)
+    sink.offer(sink.stage(row, x.now), x.now, 256)
     return sink
 
 
@@ -153,14 +143,32 @@ def refusal(x, v):
             sink.offer(sink.stage(None, t), t, None)
         finally:
             os.kill(d.child.pid, signal.SIGCONT)
-    row = d.block(t, invalid=v, **q)
+    if v in ("missing", "inf", "max", "partial"):
+        q["invalid"] = v
+    row = d.block(t, **q)
     x.event("candidate", {k: a for k, a in row.items() if k != "pcm"}, source=t, interval=[t, t])
-    if row.get("incident") or v in ("stall", "lost-publication"):
-        d.open = False
-        sink.stop()
+    stage_at = t
+    if v == "lost-publication":
+        # Drop the handoff entirely. Deliver the next intact block on time.
+        stage_at += 6 * MS
+        row = d.block(stage_at, **q)
+    if v == "late-stage":
+        stage_at += 30 * MS
+    if v == "retired-before-stage":
+        d.inc += 1
+    if v in ("lost-publication", "late-stage", "retired-before-stage"):
+        block = d.candidate
+        x.event(
+            "staging",
+            dict(assessed=block.epoch, current=d.epoch(), output=row["output"], open=d.open),
+            source=block.source,
+            end=block.until,
+            frames=[block.assessed, d.end],
+            interval=[stage_at] * 2,
+        )
     if v == "substituted":
         row["pcm"] = "ff" + row["pcm"][2:]
-    b = sink.stage(row, t)
+    b = sink.stage(row, stage_at)
     if v == "mutated":
         b = replace(b, pcm=b"\xff" + b.pcm[1:])
     if v == "wrong-range":
@@ -171,7 +179,7 @@ def refusal(x, v):
         b = replace(b, epoch=b.epoch[:-2] + (11, "standard"))
     sink.offer(
         b,
-        t + (30 * MS if v == "expiry" else 0),
+        stage_at + (30 * MS if v == "expiry" else 0),
         256,
         {
             "unknown-depth": None,
@@ -289,7 +297,7 @@ def marker(x, v, cfg):
     )
     if v == "cleared":
         sink = Sink(x)
-        sink.offer(sink.stage(row, x.now - MS), x.now, 256)
+        sink.offer(sink.stage(row, x.now), x.now, 256)
         sink.summary()
 
 
@@ -314,6 +322,8 @@ def exercise(Trial, rate, cfg):
         "substituted",
         "wrong-range",
         "stale",
+        "retired-before-stage",
+        "late-stage",
         "gain",
         "expiry",
         "stall",

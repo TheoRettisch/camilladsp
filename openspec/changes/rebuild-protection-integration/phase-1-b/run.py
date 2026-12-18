@@ -126,6 +126,7 @@ class Trial:
 
     def command(self, v, t, inject=False):
         request = self.call("command", t, verb=v, inject=inject)
+        raw_request = bytes.fromhex(request) if isinstance(request, str) else None
         self.event(
             "request",
             v if isinstance(request, str) else request,
@@ -133,10 +134,12 @@ class Trial:
             source=t,
             verb=v,
             end=t + 30 * MS,
-            application_end_ns=t + (10 if v == 3 else 30) * MS,
+            application_end_ns=struct.unpack_from("<Q", raw_request, 120)[0]
+            if raw_request
+            else None,
         )
-        if isinstance(request, str):
-            self.d.receive(bytes.fromhex(request), t)
+        if raw_request:
+            self.d.receive(raw_request, t)
         return request
 
     def packet(self, packet, t, event="result", quiet=False):
@@ -266,15 +269,17 @@ class Trial:
         self.event("cool", row, source=start, interval=[start, end], kind="observed")
         self.packet(self.d.status(end), end, "eligible")
 
-    def commit(self, t, advance=MS, delivery=None, duplicate=True):
+    def commit(self, t, advance=MS, delivery=None, duplicate=True, candidate=None):
         request = self.d.last
-        reply, row = self.d.apply(t + advance)
+        reply, row = self.d.apply(t + advance, candidate)
         self.event(
             "application",
             row,
             source=t + advance,
             interval=[t + advance, t + advance],
             local_state=self.d.state["state"],
+            open=self.d.open,
+            candidate_pcm=self.d.candidate is not None,
         )
         self.packet(reply, delivery or t + advance + MS)
         if duplicate:
@@ -293,19 +298,21 @@ class Trial:
         return row
 
 
-def mixed(rate):
-    with Trial(rate, "seven", "held") as x:
+def seven(rate, variant):
+    with Trial(rate, "seven", variant) as x:
         x.start()
         x.window(376)
         u, _ = x.decisive(INPUT["mixed_samples"], delay=True)
         x.consent(u + 6050000, 99)
         x.d.step("publish")
         x.ready(u + 6100000, "lost-wake-inspection")
-        (RESULTS / f"{rate}.page").write_bytes(x.d.page[:])
+        if variant == "held":
+            (RESULTS / f"{rate}.page").write_bytes(x.d.page[:])
         x.ready(u + 6150000, "duplicate-ready")
         off = u + CFG["off_start_ns"]
         x.local("off", off)
         x.consent(off + 100000, 100, release=u + 6050000)
+        x.consent(off + 150000, 102, release=u + 7 * MS)
         x.consent(off + 200000)
         x.local("unmute-intent", off + 300000)
         x.cool(off, off + 5 * MS)
@@ -314,6 +321,14 @@ def mixed(rate):
             t = off + (5 + 6 * i) * MS
             x.fault(t + 6 * MS, off=[t, t + 6 * MS], masked=True, protective=True)
         x.cool(off + 17 * MS, off + 100 * MS)
+        if variant != "held":
+            t = x.now + (30 if variant == "expired-power" else 29) * MS
+            if variant == "power-in-transit":
+                # Reading the same estimate later must not move its original end.
+                x.packet(x.d.status(x.now + MS), x.now + MS, "eligible")
+            if x.command(4, t):
+                x.commit(t)
+            return
         t = x.now + MS
         x.command(4, t)
         x.fault(t + 6 * MS, off=[off + 100 * MS, t + 6 * MS], masked=True, protective=True)
@@ -322,6 +337,11 @@ def mixed(rate):
         x.consent(x.now, 101)
         x.recovery()
         x.event("next", x.d.block(x.now + 5 * MS, put=[[0, 37, 0.01]]))
+
+
+def mixed(rate):
+    for variant in ("held", "expired-power", "power-in-transit"):
+        seven(rate, variant)
 
     with Trial(rate, "seven", "after-exit") as x:
         x.start()
@@ -332,10 +352,15 @@ def mixed(rate):
         x.local("replacement", x.now)
         x.consent(x.now)
 
-    for variant in ["early", "lost-result"]:
+    for variant in ["early", "lost-result", "expired-open"]:
         with Trial(rate, "qualification", variant) as x:
             x.start()
-            if variant == "lost-result":
+            if variant == "expired-open":
+                x.window(376)
+                last = x.base + 375 * 256 * 10**9 // rate
+                x.command(3, last + 29 * MS)
+                x.commit(x.now, candidate={"put": [[0, 37, 0.01]], "pcm": True})
+            elif variant == "lost-result":
                 x.window(376)
                 x.decisive({}, drop=True)
                 x.command(3, x.now)

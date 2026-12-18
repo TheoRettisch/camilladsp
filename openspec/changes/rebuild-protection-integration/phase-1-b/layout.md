@@ -75,7 +75,11 @@ has one terminal result. Absence, wrong echo, wrong order or equality at resolut
 
 Reason 0 means APPLIED. Rejections distinguish trip 1, unavailable 2, expired 3, wrong set 4,
 competition or broken prerequisites 5 and ineligible 6. W checks receipt before submission +30 ms.
-OPEN application ends at +10 ms. Trip expiry stays at the original source +20 ms. D and W hash
+Word 15 caps OPEN application at the earlier of submission +10 ms and the last qualifying
+processing source +30 ms. RESET application ends at the earlier of submission +30 ms and
+the eligible power source +30 ms. D independently limits both at command acceptance. Later
+progress or another reading cannot extend the command. Word 20 retains the resolution end.
+Trip expiry stays at the original source +20 ms. D and W hash
 the inhibition period followed by every outstanding committed report in order, from stamp through
 checksum. The digest excludes later held position. W checks those intervening spans independently
 and D compares the saved engine incident again at the actual boundary.
@@ -109,19 +113,19 @@ per-block report or worker queue on the detector path.
 ## Work and checks
 
 The retained [probe identity](capture/binary.sha256) and [work samples](capture/cost.ndjson)
-belong to the initial run. Rebuilds record their own. Host measurements cover debug probe calls,
-JSON serialization, copies, scheduling and occasional FIR work. For the 352 selected calls per
-rate the maxima were 8571273 / 6037511 ns. These include very different paths. The driver
-used 3.425911 user and 1.121207 system seconds. Its children used 25.237130 and 2.319156.
-Voluntary/involuntary switches were 82882/82 and 82248/499 respectively. Wake attribution,
-worst-case scheduling, urgent capacity under bursts, independent expiry, continuous actuator
-service and physical uncertainty remain unmeasured.
+belong to the replay with 79 scenarios and 19 injected checks per rate. Rebuilds record their
+own. Host measurements cover debug probe calls, JSON serialization, copies, scheduling and
+occasional FIR work. For the 360 selected calls per rate the maxima were 7002000 / 7507349 ns.
+These include very different paths. The driver used 3.691959 user and 1.250684 system seconds.
+Its children used 25.315912 and 2.561578. Voluntary/involuntary switches were 90620/16 and
+89981/136 respectively. Wake attribution, worst-case scheduling, urgent capacity under bursts,
+independent expiry, continuous actuator service and physical uncertainty remain unmeasured.
 
-On an unmodified pinned export the ordered workspace formatting, all-target all-feature Clippy
-and tests completed, 361 engine and 48 schema tests. Formatting check passed. The separate
+On the original unmodified export, workspace formatting, all-target all-feature Clippy and
+tests completed, 361 engine and 48 schema tests. Formatting check passed. The separate
 `cargo clippy --workspace -- -D warnings` stopped at two existing DeviceIter deprecations
 in src/alsa_backend/utils.rs lines 20 and 105. Later CI variants were not run. No production
-sample math, feature, schema, ALSA path or existing test changed. The patched export passed
+sample math, feature, schema or ALSA path changed. The patched export passed
 `cargo test --frozen --lib protection::` (39 tests). Ruff passed on the six Python files.
 A fresh scratch rebuild compared the deterministic artifacts byte-for-byte, including the
 paired historical results. Binary identity and host cost are deliberately run-specific.

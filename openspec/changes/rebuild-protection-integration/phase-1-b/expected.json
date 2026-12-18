@@ -7,7 +7,7 @@
   "prior":["before","gap","replacement","ordinary-mute","lost-inhibition"],
   "later":["trip-first","result-first","shifted"],
   "unknown":["unknown-order","timeout"],
-  "refuse":["peak","missing","inf","max","partial","mutated","substituted","wrong-range","stale","gain","expiry","stall","lost-publication","unknown-depth","excess"],
+  "refuse":["peak","missing","inf","max","partial","mutated","substituted","wrong-range","stale","retired-before-stage","late-stage","gain","expiry","stall","lost-publication","unknown-depth","excess"],
   "manual":["missing","inf","max","partial"],
   "converter":{"healthy":["Candidate","ae4701"],"peak":["Silence","000000"],"ignored":["Discard","51b87e"]},
   "damage":{"missing":"not committed","torn":"stamp","corrupt":"checksum","wrong-site":"site","wrong-lane":"site","bad-tag":"identity","count-overflow":"crossing","bad-latest":"crossing","wrong-assessment":"join","wrong-owner":"join","absent-primary":"order/primary","omit":"length","duplicate":"order/primary","superseded":"not committed","equal-short":false,"equal-long":false,"missing-power":"estimates","below":true}

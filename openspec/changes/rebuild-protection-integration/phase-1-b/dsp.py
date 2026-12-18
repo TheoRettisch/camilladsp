@@ -8,6 +8,7 @@ import os
 import struct
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.append("dsp/openspec/changes/rebuild-protection-integration/phase-1-incidents")
@@ -32,6 +33,16 @@ def plan_for(rate, binding):
             "l": mixed["l"],
         },
     }[binding]
+
+
+@dataclass(frozen=True)
+class Block:
+    pcm: bytes
+    epoch: tuple
+    assessed: int
+    source: int
+    until: int
+    start: int | None = None  # Output position is assigned only by the sink.
 
 
 class DSP:
@@ -64,9 +75,17 @@ class DSP:
         self.guarded = False
         self.retry = False
         self.saved = None
-        self.observing = self.open = self.broken = False
+        self.observing = self.broken = False
+        self.open_floor = self.processing_until = self.power_source = None
         self.state = self.step("bind")
         self.period = 1
+
+    @property
+    def open(self):
+        return self.open_floor is not None
+
+    def epoch(self):
+        return self.inc, self.binding, self.rate, 2, 3, self.reset, self.attempt, 10, "standard"
 
     def step(self, op="block", **kw):
         self.child.stdin.write(json.dumps(dict(op=op, **kw)).encode() + b"\n")
@@ -121,7 +140,8 @@ class DSP:
             and h[12] == 21 + self.rx
             and h[14] == sent
             and sent <= now < h[15]
-            and h[15] == sent + (10 if v == 3 else 30) * MS
+            and h[15] <= sent + (10 if v == 3 else 30) * MS
+            and (v in (3, 4) or h[15] == resolve)
             and resolve == sent + 30 * MS,
             "binding/time",
         )
@@ -133,6 +153,13 @@ class DSP:
             and (v == 4 or h[11] == self.trip and consent == 0 and not any(raw[192:])),
             "epoch",
         )
+        # Pin the local evidence at submission. Later progress cannot extend this command.
+        self.apply_until = h[15]
+        if v == 3:
+            self.apply_until = min(self.apply_until, self.processing_until or 0)
+        if v == 4:
+            power_end = self.power_source + 30 * MS if self.power_source is not None else 0
+            self.apply_until = min(self.apply_until, power_end)
         self.pending = h
         self.rx += 1
         self.last = raw
@@ -160,10 +187,11 @@ class DSP:
         actual = self.end
         reason = 0
         row = None
-        if now >= h[15]:
+        if now >= self.apply_until:
             reason = 3
         elif verb == 1:
-            self.open = self.observing = False
+            self.open_floor = None
+            self.observing = False
             self.hold += 1
         elif verb == 2:
             if self.open or self.state.get("incident") or self.broken:
@@ -174,6 +202,7 @@ class DSP:
                 self.obs += 1
                 self.state = self.step("observe")
                 self.step("bind")
+                self.processing_until = None
                 self.observing = True
         elif verb == 3:
             if not self.observing or not self.state["state"]["ready"] or self.broken:
@@ -182,13 +211,6 @@ class DSP:
                 row = self.block(now, held=False, **candidate)
                 if row["output"] != "Candidate" or not row["state"]["ready"]:
                     reason = 1
-            self.observing = False
-            self.open = not reason
-            if self.open:
-                self.step("normal")
-            elif reason == 2:
-                self.retry = True
-                self.state = self.step("observe")
         else:
             if self.trip != h[11] or self.broken or self.open or not consent or not self.guarded:
                 reason = 5
@@ -208,6 +230,14 @@ class DSP:
                     self.saved = None
                     self.state = row
                     self.observing = False
+        if verb == 3:
+            self.observing = False
+            self.open_floor = None if reason else actual
+            if self.open:
+                self.step("normal")
+            elif reason in (2, 3):
+                self.retry = True
+                self.state = self.step("observe")
         self.pending = None
         self.result = self.packet(
             2,
@@ -232,14 +262,27 @@ class DSP:
     def block(self, source, **q):
         if q.get("protective"):
             require(self.guarded and q.get("masked") and q.get("off"), "protective evidence")
+        if (
+            (self.open or self.observing)
+            and self.processing_until is not None
+            and source >= self.processing_until
+        ):
+            self.open_floor = None
+            self.observing = False
+            q["held"] = True
+        epoch = self.epoch()
         row = self.step(source=source, reset=self.reset, attempt=self.attempt, **q)
+        self.processing_until = source + 30 * MS
+        self.power_source = source
         self.candidate = None
         if row.get("pcm") and row["output"] == "Candidate" and not q.get("ignore"):
-            self.candidate = bytes.fromhex(row["pcm"])
+            self.candidate = Block(
+                bytes.fromhex(row["pcm"]), epoch, self.end, source, self.processing_until
+            )
         self.state = row
         self.end = row["state"]["end"]
         if inc := row.get("incident"):
-            self.open = False
+            self.open_floor = None
             if inc["generation"] > self.trip:
                 self.trip = inc["generation"]
                 self.saved = self.step("save")["incident"]
@@ -267,6 +310,7 @@ class DSP:
     def cool(self, start, end):
         self.state = self.step("cool", start=start, end=end)
         require(self.state["cool"] == "Ok(())", "interval")
+        self.power_source = end
         return self.state
 
     def status(self, now):
@@ -282,9 +326,9 @@ class DSP:
         return self.packet(
             6,
             0,
+            self.power_source,
             now,
-            now,
-            now + 30 * MS,
+            self.power_source + 30 * MS,
             self.reset,
             self.attempt,
             self.end,

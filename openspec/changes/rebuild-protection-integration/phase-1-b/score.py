@@ -13,6 +13,7 @@ root = Path("capture")
 events = defaultdict(list)
 pcm = defaultdict(list)
 pending = {}
+source_ends = {}
 ms = 10**6
 
 
@@ -38,12 +39,21 @@ for r in map(json.loads, lzma.open(root / "wire.ndjson.xz")):
         data = bytes.fromhex(r["reply"])
         v = struct.unpack("<28Q", data)
         assert v[13] == q["t"] and v[20] == q["t"] + 30 * ms
-        assert v[15] == q["t"] + (10 if q["verb"] == 3 else 30) * ms
+        verb = q["verb"]
+        end = q["t"] + (10 if verb == 3 else 30) * ms
+        if verb in (3, 4):
+            end = min(end, source_ends[k, 3 if verb == 3 else 6])
+        assert q["t"] < v[15] == end
         assert k not in pending
         pending[k] = data
     if "lost" in r or q.get("event") == "packet":
         data = bytes.fromhex(r["lost"] if "lost" in r else q["raw"])
-        if struct.unpack_from("<Q", data, 24)[0] == 2:
+        kind = struct.unpack_from("<Q", data, 24)[0]
+        if kind in (3, 6):
+            source, _, end = struct.unpack_from("<3Q", data, 104)
+            assert end == source + 30 * ms
+            source_ends[k, kind] = end
+        if kind == 2:
             request = pending.pop(k)
             assert data[208:] == sha256(request).digest()
             assert request[96:112] == data[96:112]
@@ -77,7 +87,9 @@ def check(rate):
     assert [[r[k] for k in ("op", "reason", "reset", "held")] for r in seven("result")] == expected[
         "seven_results"
     ]
-    assert seven("manual") == [False, False, True, False] and seven("proof") == [False, True]
+    assert seven("manual") == [False, False, False, True, False] and seven("proof") == [False, True]
+    late = records("seven", "held", "manual")[2]
+    assert u + 6100000 < late["inputs"]["release"] < u + 15 * ms < late["observed_ns"][0]
     assert seven("unmute-intent") == [{"remembered": True, "muted": True}]
     assert seven("duplicate") == [True] and seven("eligible") == [False, True, True]
     assert [r["end"] for r in seven("held") if not r["credit"]] == expected["held"]
@@ -121,6 +133,29 @@ def check(rate):
     assert reset["applied"] and reset["power"] == seven("assessment")[-2]["power"]
     assert not reset["state"]["credit"] and reset["state"]["floor"] == 97280
     assert one("seven", "held")["open"] and one("seven", "held")["reset"] == 5
+    for v in ("expired-power", "power-in-transit"):
+        final = one("seven", v)
+        assert final["latched"] == [1] and final["reset"] == 4 and not final["consent"]
+        assert not final["open"] and not final["guard"] and not final["unsettled"]
+        assert get("seven", v, "manual")[-1] is True and get("seven", v, "eligible")[-1] is True
+    first, repeated = records("seven", "power-in-transit", "eligible")[-2:]
+    assert first["source_ns"] == repeated["source_ns"] < repeated["commit_ns"]
+    refused = records("seven", "expired-power", "request")[-1]
+    assert refused["source_ns"] == u + 145 * ms and refused["disposition"] is None
+    assert not get("seven", "expired-power", "application")
+    for c, v, op, end in (
+        ("seven", "power-in-transit", 24, u + 145 * ms),
+        ("qualification", "expired-open", 23, 1006 * ms + 96000 * 10**9 // rate + 30 * ms),
+    ):
+        request = records(c, v, "request")[-1]
+        assert request["source_ns"] == end - ms and request["application_end_ns"] == end
+        (application,) = records(c, v, "application")
+        assert application["source_ns"] == end and application["disposition"] is None
+        assert not application["open"] and not application["candidate_pcm"]
+        result = get(c, v, "result")[-1]
+        assert (result["op"], result["reason"], result["held"]) == (op, 3, 1)
+        assert one(c, v)["unsettled"] is None and not one(c, v)["critical"]
+    assert one("qualification", "expired-open")["frame"] == 96256
     q = "qualification"
     assert [r["reason"] for r in get(q, "early", "result")] == [0, 0, 2, 0, 0]
     assert [r["credit"] for r in get(q, "early", "window")][-5:] == [0, 7680, 88320, 95744, 96000]
@@ -188,6 +223,23 @@ def check(rate):
     for v in expected["refuse"]:
         assert len(get("admit", v, "offer")) == 1
         assert one("admit", v, "boundary")["frozen"] == 8448
+    for v in ("lost-publication", "late-stage", "retired-before-stage"):
+        (stage,) = records("admit", v, "staging")
+        candidate = stage["disposition"]
+        assert candidate["output"] == "Candidate" and candidate["open"]
+        assert stage["original_end_ns"] == stage["source_ns"] + 30 * ms
+        assert records("admit", v, "denied")[0]["observed_ns"] == stage["observed_ns"]
+        if v == "lost-publication":
+            missed = one("admit", v, "candidate")
+            assert missed["output"] == "Candidate" and missed["state"]["end"] == stage["frames"][0]
+            assert stage["frames"] == [e["start"] + 512, e["start"] + 768]
+            assert (
+                stage["observed_ns"][0] < records("admit", v, "candidate")[0]["source_ns"] + 30 * ms
+            )
+        elif v == "late-stage":
+            assert stage["observed_ns"][0] == stage["original_end_ns"]
+        else:
+            assert (candidate["assessed"][0], candidate["current"][0]) == (1, 2)
     for v in expected["manual"]:
         assert not one("admit", v, "candidate")["incident"]["complete"]
         assert one("admit", v)["critical"] and get("admit", v, "request")[-1] is None

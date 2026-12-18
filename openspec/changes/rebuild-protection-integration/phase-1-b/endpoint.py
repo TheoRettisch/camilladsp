@@ -104,9 +104,9 @@ class Owner:
         self.pending = self.consent = self.verified = self.proof = self.guard = self.last_source = (
             None
         )
-        self.cool = False
+        self.off_since = self.cool_until = None
         self.retry = False
-        self.open = self.critical = self.observing = self.baseline = self.off = self.muted = False
+        self.open = self.critical = self.observing = self.baseline = False
         self.used = set()
         self.primary = {}
         self.reports = {}
@@ -123,8 +123,7 @@ class Owner:
             and self.n > self.cleared
             and self.verified is not None
             and self.head() == (self.n, self.n, 0)
-            and self.off
-            and self.muted
+            and self.off_since is not None
         )
 
     def target(self):
@@ -143,7 +142,7 @@ class Owner:
         self.open = self.observing = False
         self.consent = self.verified = None
         self.credit = 0
-        self.cool = False
+        self.cool_until = None
         n = self.n + 1
         pos = 4096 + (n - 1) * 16384
         require(self.head()[1:] == (n, 0) and n <= 4, "loss")
@@ -247,15 +246,23 @@ class Owner:
             return None
         digest = bytes(32)
         token = 0
+        apply_until = t + 30 * MS
         if verb == 2:
             if self.n != self.cleared or self.open or (self.guard and not self.proof):
                 return None
-        if verb == 3 and not inject:
-            if not self.observing or self.credit < self.window or t >= self.last_source + 30 * MS:
+        if verb == 3:
+            if self.last_source is None or t >= self.last_source + 30 * MS:
                 return None
+            if not inject and (not self.observing or self.credit < self.window):
+                return None
+            apply_until = min(t + 10 * MS, self.last_source + 30 * MS)
         if verb == 4:
-            if not self.current() or not self.consent or not self.cool:
+            if not self.current() or not self.consent or self.cool_until is None:
                 return None
+            if t >= self.cool_until:
+                self.consent = None
+                return None
+            apply_until = min(apply_until, self.cool_until)
             self.inspect(t)
             token, digest = self.consent
             require(digest == self.target(), "consent")
@@ -285,7 +292,7 @@ class Owner:
                     20 + self.tx,
                     t,
                     t,
-                    t + (10 if verb == 3 else 30) * MS,
+                    apply_until,
                     verb,
                     self.reset,
                     self.attempt,
@@ -357,8 +364,10 @@ class Owner:
                 require(
                     q[11] == h[11]
                     and actual >= floor
-                    and self.cool
-                    or (q[11] == h[11] and self.n == h[11] + 1 and actual >= floor),
+                    and (
+                        self.n == h[11] + 1
+                        or (self.cool_until is not None and h[14] < self.cool_until)
+                    ),
                     "reset",
                 )
                 self.cleared = h[11]
@@ -371,19 +380,20 @@ class Owner:
                     for r in self.verify(self.reports[i], i)
                     if r[0] in (5, 6)
                 }
-                self.cool = False
+                self.cool_until = None
             self.reset, self.attempt, self.hold, self.obs = reset, attempt, hold, obs
-            self.retry = verb == 3 and reason == 2
+            self.retry = verb == 3 and reason in (2, 3)
             self.open = not held
             self.observing = verb == 2 and not reason
             if self.open:
                 require(
                     self.n == self.cleared
                     and self.credit >= self.window
-                    and h[14] < self.last_source + 30 * MS,
+                    and t < self.last_source + 30 * MS,
                     "opening",
                 )
                 self.frame += 256
+                self.off_since = None
             self.credit = 0
             self.baseline = False
             self.last_source = None
@@ -429,14 +439,18 @@ class Owner:
                 self.last_source = h[13]
             else:
                 require(
-                    mode in (2, 3) and not self.open and (mode != 3 or self.off and self.muted),
+                    mode in (2, 3) and not self.open and (mode != 3 or self.off_since is not None),
                     "hold",
                 )
-                self.cool = False
+                self.cool_until = None
             self.frame = end
             return {"end": end, "credit": self.credit}
         require(
-            kind == 6 and h[18] == self.frame and len(h) == 21 + 3 * h[20] and self.off, "power"
+            kind == 6
+            and h[18] == self.frame
+            and len(h) == 21 + 3 * h[20]
+            and self.off_since is not None,
+            "power",
         )
         powers = {
             h[j]: struct.unpack("<dd", raw[j * 8 + 8 : j * 8 + 24]) for j in range(21, len(h), 3)
@@ -453,10 +467,11 @@ class Owner:
             and all(math.isfinite(v) and v >= 0 for pair in powers.values() for v in pair),
             "estimates",
         )
-        self.cool = h[19] == 1 and all(
+        eligible = h[19] == 1 and all(
             powers[s][j] < 0.60 * limit for (s, j), limit in limits.items() if s in self.affected
         )
-        return self.cool
+        self.cool_until = h[15] if eligible else None
+        return eligible
 
     def feed(self, event, t, **data):
         if self.pending and t >= self.pending[20] and event != "snapshot":
@@ -470,13 +485,16 @@ class Owner:
         if event == "ready":
             return self.inspect(t)
         if event == "off":
-            self.muted = self.off = True
+            if self.off_since is None:
+                self.off_since = t
         elif event == "manual":
             token = data["token"]
             if token in self.used:
                 return False
             self.used.add(token)
-            if not self.current() or self.consent or not self.verified < data["release"] <= t:
+            if not self.current() or self.consent:
+                return False
+            if not max(self.verified, self.off_since) < data["release"] <= t:
                 return False
             self.inspect(t)
             self.consent = (token, self.target())
@@ -529,7 +547,7 @@ class Owner:
                 hardware=False,
             )
         elif event == "unmute-intent":
-            return {"remembered": True, "muted": self.muted}
+            return {"remembered": True, "muted": self.off_since is not None}
         elif event != "tick":
             raise ValueError("unknown")
 

@@ -42,6 +42,7 @@ below is half-open in frames. Times are integer b1/n1 MONOTONIC ns on the **scri
 | RESET 24 submitted | 3304675736 | 3127333333 |
 | D applied, still held | 3311675736 | 3134333333 |
 | W received APPLIED 24 | 3312675736 | 3135333333 |
+| RESET application end from power evidence | 3333675736 | 3156333333 |
 | Original RESET resolution end | 3334675736 | 3157333333 |
 | Fresh mock proof after assumed guard | 6312675736 | 6135333333 |
 | New OBSERVE 25 applied | 6314675736 | 6137333333 |
@@ -75,7 +76,9 @@ from the order of these calls. The driver read the slot after assessment returne
 ### Consent and heat
 
 Early request 99 and request 100 released before verification but delivered later both failed.
-After assumed verified shutdown at u+15 ms, request 101 at u+15.2 ms bound all seven members.
+Request 102 was released at u+7 ms, after report verification but before verified inhibition and
+protective mute at u+15 ms. Delivery at u+15.15 ms could not authorize it retroactively.
+Request 101 at u+15.2 ms bound all seven members.
 Recorded unmute intent left protective mute in force. After 5 ms, sub_a long was
 0.054088662171670125 / 0.050769127587996524 against 0.60 × 10^(−25/10). W withheld RESET.
 After 100 ms the same estimates were 0.000004048635339727155 / 0.0000038001621017636795.
@@ -96,6 +99,13 @@ The pending RESET target SHA-256 values were
 `09ae59c151ab0280d66b5d69df6571c9ead0f57714d88d285395ed1c2f3357d3` and
 `12a09c1cf6a54687fa60217f424da40d82d839f437a5f2d4541c2a41f1937261`, respectively.
 
+In `seven/expired-power`, the eligible estimate at u+115 ms expired at u+145 ms. W withheld
+RESET at equality. In `power-in-transit`, rereading that estimate at u+116 ms left the same end.
+W submitted at u+144 ms. D returned REJECTED 3 at equality, still held at reset 4 with the
+incident intact. In `qualification/expired-open`, W submitted OPEN 23 at processing age 29 ms
+after all 375 credits. D rejected at age 30 ms without advancing frame 96256 or producing PCM.
+Both rejections settled before their original command resolution ends.
+
 In `qualification/early` a forced early OPEN after 345 credited blocks got REJECTED 2. OBSERVE
 restarted from zero after the recovery delay. Neither 30 nor 374 fresh credits sufficed.
 `lost-result` suppressed a possible APPLIED receipt. At +30 ms 23 remained unsettled and W
@@ -106,8 +116,9 @@ this fixture cannot maintain live processing or consumption deadlines through sc
 ### Retrip and recurrence
 
 The `reset-order` cases use the separate parity plan, u = 3014526077 / 3011333333. W submitted
-24 at u+7 ms, original end u+37 ms. D resolved it at u+8 ms. The raw result includes the hash
-of the exact original request. A new trip always needs fresh consent.
+24 at u+7 ms with application end u+35 ms and resolution end u+37 ms. D resolved it at u+8 ms.
+The raw result includes the hash of the exact original request. A new trip always needs fresh
+consent.
 
 | Variant | Independent W disposition |
 |---|---|
@@ -141,6 +152,10 @@ with lane 23 missing → **`51b87e`**. All three converted 18432 bytes without c
   the private probe before assessment, lost publication, substituted or changed PCM, wrong range,
   gain, retired incarnation, unknown depth, excess and expiry at equality all froze at 8448.
   The modeled ceiling was 1808 / 1968 frames. Real USB, ALSA and device backlog remain unknown.
+* The sink rejected PCM from an incarnation retired before staging and PCM staged exactly
+  30 ms after assessment. In `lost-publication` the driver dropped one handoff. The sink received
+  the next healthy block 6 ms later with the DSP gate open. Its DSP range skipped 256 frames,
+  so the sink froze the output boundary at 8448.
 * PCM authorization [8448,8704) with accepted [8448,8465) allowed exactly [8465,8704) on intact
   continuity. XRUN, suspend, inserted padding, replacement and veto withheld the suffix. Unknown
   extent quarantined the whole offer. No withdrawal moved the prior authorized end backwards.
