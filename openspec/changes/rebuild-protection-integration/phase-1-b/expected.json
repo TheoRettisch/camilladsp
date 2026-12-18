@@ -1,0 +1,14 @@
+{
+  "44100":{"u":3188675736,"parity_u":3014526077,"start":88576,"excursion":96461,"ceiling":1808},
+  "48000":{"u":3011333333,"parity_u":3011333333,"start":96256,"excursion":96479,"ceiling":1968},
+  "sites":[[6,0,2],[4,2,4],[5,2,4],[6,2,4],[5,3,4],[13,3,4],[1,4,0]],
+  "seven_results":[[21,0,4,1],[22,0,4,1],[23,1,4,1],[24,0,5,1],[25,0,5,1],[26,0,5,0]],
+  "held":[96768,97024,97280],
+  "prior":["before","gap","replacement","ordinary-mute","lost-inhibition"],
+  "later":["trip-first","result-first","shifted"],
+  "unknown":["unknown-order","timeout"],
+  "refuse":["peak","missing","inf","max","partial","mutated","substituted","wrong-range","stale","gain","expiry","stall","lost-publication","unknown-depth","excess"],
+  "manual":["missing","inf","max","partial"],
+  "converter":{"healthy":["Candidate","ae4701"],"peak":["Silence","000000"],"ignored":["Discard","51b87e"]},
+  "damage":{"missing":"not committed","torn":"stamp","corrupt":"checksum","wrong-site":"site","wrong-lane":"site","bad-tag":"identity","count-overflow":"crossing","bad-latest":"crossing","wrong-assessment":"join","wrong-owner":"join","absent-primary":"order/primary","omit":"length","duplicate":"order/primary","superseded":"not committed","equal-short":false,"equal-long":false,"missing-power":"estimates","below":true}
+}

@@ -1,0 +1,208 @@
+--- a/src/protection.rs
++++ b/src/protection.rs
+@@ -298,19 +298,6 @@
+         events: &mut Assessment<'_>,
+     ) {
+         let trips = &mut self.trips;
+-        if let Some(limit) = d.peak {
+-            let mut trace = Trace::default();
+-            if stats.peak >= limit {
+-                for (offset, &x) in waveform.iter().take(block.frames).enumerate() {
+-                    if x.is_finite() {
+-                        trace.observe(offset, x.abs() >= limit);
+-                    }
+-                }
+-            } else {
+-                trace.observe(0, false);
+-            }
+-            events.targeted(d, trips, Reason::Peak, trace);
+-        }
+         if !block.complete || stats.nonfinite {
+             return;
+         }
+@@ -521,7 +508,9 @@
+         let block = g.block;
+         let pre = self.observation.context == Context::PreRelease;
+         let observable = main == Main::Observable;
+-        if !observable {
++        if !observable
++            && !(delivery == Delivery::VerifiedOff && main == Main::Muted && capture::protective())
++        {
+             self.incident.invalidate();
+         }
+         let mut current = self.observation;
+@@ -551,6 +540,26 @@
+             observable,
+             delivery,
+         };
++        // For these plans, check the instantaneous sites before block policies.
++        for (i, d) in self.plan.destinations.iter().enumerate() {
++            let Some(waveform) = samples.get(d.lane) else {
++                continue;
++            };
++            let stats = &self.lanes[d.lane];
++            if let Some(limit) = d.peak {
++                let mut trace = Trace::default();
++                if stats.peak >= limit {
++                    for (offset, &x) in waveform.iter().take(block).enumerate() {
++                        if x.is_finite() {
++                            trace.observe(offset, x.abs() >= limit);
++                        }
++                    }
++                } else {
++                    trace.observe(0, false);
++                }
++                events.targeted(d, &mut self.history[i].trips, Reason::Peak, trace);
++            }
++        }
+         for (i, d) in self.plan.destinations.iter().enumerate() {
+             let Some(waveform) = samples.get(d.lane) else {
+                 continue;
+@@ -2000,4 +2009,5 @@
+         }
+     }
+ }
++mod capture;
+ pub mod probe;
+--- a/src/protection/incident.rs
++++ b/src/protection/incident.rs
+@@ -79,11 +79,27 @@
+     pub first: Option<usize>,
+     last: Option<bool>,
+     latest_rise: Option<usize>,
++    rises: u64,
++    initial_hit: bool,
++    first_rise: Option<usize>,
++    first_sample: Option<usize>,
++    last_sample: Option<usize>,
+ }
+ 
+ impl Trace {
+     pub fn observe(&mut self, offset: usize, hit: bool) {
++        self.sample(offset, offset, hit);
++    }
++
++    pub fn sample(&mut self, offset: usize, sample: usize, hit: bool) {
+         if hit {
++            self.initial_hit |= self.last.is_none();
++            self.first_sample.get_or_insert(sample);
++            if self.last == Some(false) {
++                self.first_rise.get_or_insert(sample);
++                self.last_sample = Some(sample);
++                self.rises += 1;
++            }
+             self.first.get_or_insert(offset);
+             if self.last == Some(false) {
+                 self.latest_rise = Some(offset);
+@@ -240,6 +256,7 @@
+     }
+ 
+     fn record(&mut self, slot: &mut Slot, reason: Reason, trace: Trace, mut rank: Rank) {
++        let continuing = slot.active && trace.first_rise.is_some() && self.observable;
+         let fresh = !slot.active || (self.observable && trace.latest_rise.is_some());
+         if self.observable
+             && let Some(last) = trace.last
+@@ -274,6 +291,15 @@
+             policy: rank.policy,
+             destination: rank.destination,
+         };
++        let first = if continuing {
++            trace.first_rise
++        } else {
++            trace.first_sample
++        }
++        .unwrap();
++        let latest = trace.last_sample.unwrap_or(first);
++        let count = trace.rises + u64::from(!continuing && trace.initial_hit);
++        super::capture::record(fault, self.start, first, latest, count, slot.active);
+         if !self.latched && self.rank.is_none_or(|old| rank < old) {
+             incident.primary = Some(fault);
+             self.rank = Some(rank);
+--- a/src/protection/policy.rs
++++ b/src/protection/policy.rs
+@@ -195,21 +195,22 @@
+     ) -> Trace {
+         // Attribution stays at the exclusive block end in both revisions.
+         let incoming = *candidate >= limit || exposure.as_deref().is_some_and(|x| *x >= limit);
+-        let mut trace = Trace::single(samples.len(), incoming);
+-        let mut advance = |power| {
++        let mut trace = Trace::default();
++        trace.sample(samples.len(), 0, incoming);
++        let mut advance = |power, offset| {
+             self.update(candidate, power, observable);
+             let mut hit = *candidate >= limit;
+             if let Some(state) = exposure.as_deref_mut() {
+                 self.update(state, power, observable);
+                 hit |= *state >= limit;
+             }
+-            trace.observe(samples.len(), hit);
++            trace.sample(samples.len(), offset, hit);
+         };
+         if self.per_block {
+-            advance(mean);
++            advance(mean, samples.len());
+         } else {
+-            for &sample in samples {
+-                advance(lifted::square(sample));
++            for (i, &sample) in samples.iter().enumerate() {
++                advance(lifted::square(sample), i);
+             }
+         }
+         trace
+--- a/src/protection/probe.rs
++++ b/src/protection/probe.rs
+@@ -21,6 +21,7 @@
+     let mut lines = io::stdin().lock().lines();
+     let setup: Value = serde_json::from_str(&lines.next().unwrap()?)?;
+     let rate = setup["rate"].as_u64().unwrap() as usize;
++    capture::install(&setup);
+     let geometry = Geometry {
+         rate,
+         block: 256,
+@@ -73,6 +74,7 @@
+         let q: Value = serde_json::from_str(&line?)?;
+         let mut row = json!({});
+         match q["op"].as_str().unwrap_or("block") {
++            "publish" => capture::commit(),
+             "bind" => dsp.bind_recovery(recovery),
+             "save" => saved = dsp.incident().cloned(),
+             "reset" => row["applied"] = json!(dsp.reset(saved.as_ref().unwrap())),
+@@ -125,10 +127,27 @@
+                     Main::Observable
+                 };
+                 let frames = if q["invalid"] == "partial" { 255 } else { 256 };
+-                let out = dsp.process(&mut a, frames, main, q["held"] == true);
++                capture::arm(&q);
++                let out = if let Some(t) = q["off"].as_array() {
++                    let interval = VerifiedOff {
++                        recovery,
++                        boundary: dsp.boundary(),
++                        start: Duration::from_nanos(t[0].as_u64().unwrap()),
++                        end: Duration::from_nanos(t[1].as_u64().unwrap()),
++                    };
++                    dsp.preview(interval, &mut a, frames, main).unwrap()
++                } else {
++                    dsp.process(&mut a, frames, main, q["held"] == true)
++                };
++                capture::finish(dsp.incident(), &q);
+                 row = json!({"input_mask":mask(&before),"output":format!("{out:?}"),
+                     "output_mask":mask(&a),"unchanged":before==a});
+-                if q["trace"] == true {
++                if q["pcm"] == true || q["ignore"] == true {
++                    row["sample"] = json!(a[0][37]);
++                    if let Some(bytes) = capture::convert(out, a, frames, q["ignore"] == true) {
++                        row["pcm"] = json!(bytes);
++                    }
++                } else if q["trace"] == true {
+                     row["in4"] = json!(&before[4][..17]);
+                     row["out4"] = json!(&a[4][..17]);
+                 }
+@@ -149,7 +168,7 @@
+                 "generation":i.generation().0,"continuity":i.continuity(),"complete":i.complete()});
+         }
+         for (d, h) in dsp.plan.destinations.iter().zip(&dsp.history) {
+-            if d.policy.short_limit.is_some() {
++            if d.policy.short_limit.is_some() || d.policy.long_limit.is_some() {
+                 row["power"][d.id.text().unwrap()] =
+                     json!([h.policy.power.short, h.policy.power.long]);
+             }
