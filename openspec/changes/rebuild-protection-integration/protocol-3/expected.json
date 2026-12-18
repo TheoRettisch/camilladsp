@@ -1,0 +1,39 @@
+{
+  "basis": "WP0 0.1, native design 5-7, WD3FIX01 layout and neutral schedule. Compare after capture.",
+  "prefix": {"hold":31, "observation":41, "baseline":[0,256], "credit":0, "gate":false},
+  "rates": {
+    "44100":{"minimum":88200, "whole_blocks":345, "credited":88320, "u_ns":3014526077, "candidate":[88576,88832], "peak":88593, "retrip":88841},
+    "48000":{"minimum":96000, "whole_blocks":375, "credited":96000, "u_ns":3011333333, "candidate":[96256,96512], "peak":96273, "retrip":96521}
+  },
+  "hardware_release":false, "music":false, "physical":{"kind":"unavailable"},
+  "forks":{
+    "normal":"21/22/23 applied. D forwards exactly the decisive PRE_RELEASE block. W settles at u+6 ms. NORMAL only from the next candidate.",
+    "short":"One block too early. Stay held without OPEN.",
+    "peak+bad-meter":"Reject 23 at u+5 ms. hf_peak tw_l lane 0. Mask 16777215 from N. W retains original trip 1 even if telemetry fails.",
+    "cancel":"At u+4 ms interrupt, reject 23 cancelled and apply 24 HOLD 32 at N. No candidate.",
+    "equality":"At u+10 ms invalidate and reject 23 expired even without a candidate.",
+    "late":"23 applied at D. At W the armed H ends before the receipt at u+30 ms. Never settle or undo possible forwarding.",
+    "partial":"Trip 1. Two of three members cannot permit RESET.",
+    "reset+retrip":"Reject 23. With exact three-member consent apply 24 once, reset 5 at N+256 held. New trip 2 at N+265 remains latched. No repeat clear.",
+    "stored":"Wake absent, publisher frozen. Expire u+12 ms. Preserve first trip at u+100000 ns from independent storage.",
+    "private":"Same expiry and denial. No stored cause or invented trip receipt.",
+    "stale":"Reject incarnation.",
+    "truncated":"Reject short header.",
+    "length":"Reject noncanonical length.",
+    "gap":"Reject missing predecessor.",
+    "watermark":"Reject unseen restriction.",
+    "urgent-full":"Deny on overflow. Direct primary survives.",
+    "routine-full":"Deny on overflow. Direct primary survives.",
+    "threaded":"Reject capability at bind.",
+    "finite":"Two distinct READY at zero before one trigger. Silent join before S+2s. Held assessment 3 only. Either reader gap denies.",
+    "forward":"Same deferred start. Complete post-OPEN markers through ring 5 only with intact content and final frame consumed. No USB 6.",
+    "retire-clean":"Fence 1024, accept [768,785) once, discard [785,1024), dispose [768,785), join before seal, reconcile, fresh inhibition, one Stop. Resource closure unavailable.",
+    "retire-unknown":"Keep [768,1024) disputed, no seal or Stop.",
+    "retire-unresolved":"Known 17 remain resident. No seal or Stop.",
+    "retire-unjoined":"No quiescence. No seal or Stop.",
+    "retire-xrun":"Record callback 1 at +4 ms despite fence, seal loss after join, no clean Stop.",
+    "retire-after-seal":"Late callback invalidates quiescence even after reconciliation. No clean Stop."
+  },
+  "request_controls":"Reject stale or malformed envelope, gap, unseen restriction, wrong authority, expired application and incomplete or stale reset without side effects. Exact duplicates inspect only.",
+  "finite_controls":"No trigger with one receipt, nonzero baseline or expired READY. Deny join at equality. Losing row 1 at 33 revokes that reader. Deny 5 on substituted zeros or one missing frame."
+}
