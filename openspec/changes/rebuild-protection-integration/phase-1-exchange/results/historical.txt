@@ -1,0 +1,3 @@
+first 86 accepted W requests, 18 byte matches, 24 W row matches
+aligned 88 accepted W requests, 50 byte matches, 50 W row matches
+clock 88 accepted W requests, 52 byte matches, 52 W row matches

@@ -1,0 +1,12 @@
+{
+  "base": ["phase-1-w-protocol-2026-12-17/inputs.json", "phase-1-incidents/inputs.json"],
+  "domain": ["b1", "n1", "MONOTONIC"],
+  "common_policies": ["peak", "m", "n", "x"],
+  "mixed": {"put":[[0,7,0.9]],"fill":[[2,0.4],[4,0.45]]},
+  "cool_offsets_ns": [15000000, 20000000, 115000000],
+  "review_after_cool_ns": 1000000,
+  "retrip": [0,9,1.0],
+  "competing_source_ns": 7900000,
+  "comparison_power": [[2,[55,100],[60,100]], [3,[85,100],[85,100]]],
+  "dc_site": "tw_r"
+}
