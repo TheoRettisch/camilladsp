@@ -1,4 +1,27 @@
-# Standalone v5 signal engine
+# Carmilla managed playback
+
+## Current handoff · 19 December 2026
+
+The [owner decision](../../../../CamillaWatchdog/openspec/changes/native-integration-decisions.md#no-unassessed-dsp-output)
+and [handover](../../../../CamillaWatchdog/openspec/deferred/native-protection-integration-planning/phase-1/dsp-managed-playback.md)
+supersede earlier runtime compatibility instructions. Every executable graph requires the managed
+final guard and standard ALSA. Every run starts held. Only Watchdog commands protection. Keep
+the device-free detector and upstream comparisons. Reject threaded playback and leave its source
+untouched.
+
+Next after review is the device-free part of [4.1](tasks.md#4-require-managed-protection-for-every-playback-graph).
+The [preview](graph-validation.md#design-and-observations) records earlier behavior.
+[Migration](migration.md), protocol agreement and live enforcement remain open. No implementation
+or qualification follows from this planning update. DSP 2.6 and Watchdog WP1 remain blocked.
+
+Pending separate guidance updates, apply this decision over the ordinary compatibility instruction
+in [AGENTS.md](../../../AGENTS.md#L8) and the [opt-in and signal-only rules](../../../RUST-GUIDE.md#L116-L120).
+Use [both builds](../../../RUST-GUIDE.md#L81-L83) for comparison and rejection checks. Only standard
+ALSA can pass managed playback acceptance. The older [V3.3 lifecycle](../../../../CamillaWatchdog/openspec/changes/CamillaWatchdog-native-output-arbiter-plan-v3.3.md#L434)
+also describes a stopped-run downgrade. Follow the [current control contract](../../../../CamillaWatchdog/openspec/changes/native-wp0-contract.md#L103)
+on every fresh run.
+
+## Historical standalone assignment
 
 The [recovery follow-up](/home/ozie/carmilla/CamillaWatchdog/openspec/deferred/native-protection-integration-planning/phase-1/dsp-recovery-reconciliation.md)
 supersedes the original assignment below for recovery and detector selection. See
@@ -16,7 +39,8 @@ Act as the CamillaDSP owner in the new WSL Codex project `/home/ozie/carmilla/ca
 1. Read AGENTS.md, the contributing guidance and `openspec/changes/rebuild-protection-integration/START-HERE.md` including the setup record. Read the local proposal, design, tasks and `specs/protection-signal-engine/spec.md` in that directory. Consult `/home/ozie/carmilla/CamillaWatchdog/openspec/changes/native-integration-decisions.md` for the shared decisions. All edits belong in the new worktree.
 2. Verify the branch, status, transferred inputs and ancestry from upstream commit `49ffe5be49fa49e1506fc081abeb7537e7a8169d`, tree `828a5b8023d36707a10beb0ecd5977235150bbff`. Preserve setup files even if untracked. Do not create another worktree, repeat the transfer or switch branches. If setup is incomplete, report the specific missing prerequisite before editing affected files.
 3. Before changing Rust code, record the unmodified v5 toolchain, versions, ordinary standard and threaded ALSA builds, device-free workspace and schema checks, precision coverage, pre-existing failures and unavailable device checks. Complete the upstream reuse assessment in task 1.3. Keep the detector, integration, package and signed-image references separate.
-4. Standard ALSA is the only planned protected backend. Preserve ordinary threaded build coverage. Leave both backend implementations untouched during this assignment.
+4. Record both upstream builds as baseline comparisons. Leave both backend implementations
+   untouched during this standalone assignment.
 
 ## Protect against a detector regression
 
@@ -56,7 +80,7 @@ Stop after the clean baseline and standalone engine. Leave sections 2 and 4 onwa
 - Copied `openspec/config.yaml`, both `.gitkeep` files and the entire change including
   `.openspec.yaml`, proposal, design, tasks and all three deltas. Updated the pin, WSL links,
   version comparisons and [standard ALSA decision](/home/ozie/carmilla/CamillaWatchdog/openspec/changes/native-integration-decisions.md#playback-continuity-under-load)
-  in the copies. Task 5.3 owns rejection before activation. Preserve ordinary threaded builds.
+  in the copies. Task 5.3 owns rejection before activation. Retain the threaded baseline.
 - This assignment came from the untracked CamillaWatchdog file
   `openspec/deferred/native-protection-integration-planning/phase-1/dsp-standalone-engine.md`.
   The project path, base and tree changed above. The central decisions include local edits at Watchdog

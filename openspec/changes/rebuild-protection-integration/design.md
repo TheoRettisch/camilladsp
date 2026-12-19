@@ -23,7 +23,13 @@ The selected v5 base has `src/engine_pipeline.rs` supervising capture/processing
 
 The current Watchdog main `openspec/specs/camilladsp-protection-status/spec.md` requires protocol 2, mandatory final protection, local qualification/ARM, exact resets and specific progress semantics. Its acquisition child owns 5 ms cadence and a 4.8 ms worker deadline; the parent independently expires processing and consumed-playback sources at 30 ms. Its current policy also requires independent healthy startup, hardware/thermal/route checks and guarded reset before release. The Controller's main `protected-graph-transitions` and `renderer-admission` contracts require verified profile selection, confirmed inhibition before disruptive dispatch, serialized reconciliation, held music opening and independent amplifier release. Changing DSP constants alone cannot satisfy these contracts; companion spec changes and acceptance are mandatory. Existing system safety deadlines are not widened by this design.
 
-The proposed successor is [CamillaWatchdog native supervisor V3.3](/home/ozie/carmilla/CamillaWatchdog/openspec/changes/CamillaWatchdog-native-output-arbiter-plan-v3.3.md). Sections 4, 7 and 8 of that plan and §§5–7 here describe the same interface. The protocol-2 cadence and worker deadline remain binding on their original image. Retire that transport only through reviewed companion deltas, with the direct trip path, independent expiry and equivalent failure coverage demonstrated together. This plan confers no qualification.
+Use [V3.3](/home/ozie/carmilla/CamillaWatchdog/openspec/changes/CamillaWatchdog-native-output-arbiter-plan-v3.3.md)
+with the 19 December [Carmilla scope](../../../../CamillaWatchdog/openspec/changes/native-integration-decisions.md#scope-of-the-protected-camilladsp-fork)
+and [control boundary](../../../../CamillaWatchdog/openspec/changes/native-wp0-contract.md#L103).
+These supersede the earlier opt-in, independent reset and stopped-run downgrade provisions.
+Protocol 2 cadence and worker deadlines still bind their original image. Retire that transport only
+through reviewed companion deltas demonstrating direct trip delivery, independent expiry and
+equivalent failure coverage. This plan confers no qualification.
 
 ## Goals / Non-Goals
 
@@ -31,8 +37,10 @@ The proposed successor is [CamillaWatchdog native supervisor V3.3](/home/ozie/ca
 
 - Have a reusable, deterministically testable final-sample engine with no dependency on deployed hardware, status transport, Controller or Watchdog state.
 - Maintain local protection's direct safety effect and accurate evidence, while making external release authority unmistakable.
-- Keep the ordinary pinned v5 path intact, use upstream fixes before considering local ports, and keep the necessary adaptations small enough to review independently.
-- Keep ordinary standard and threaded ALSA intact. Support protected playback only on standard ALSA. Keep backend selection outside the detector.
+- Keep upstream fixes easy to adopt. Reuse v5 processing, faders, startup barrier and standard ALSA
+  with small, separately reviewable changes. Leave threaded ALSA source untouched.
+- Admit one playback path for Carmilla startup, inhibited checkout and recovery. Reject unsupported
+  builds and backends outside the detector before activation.
 - Derive effective detector geometry and identities consistently; let the external deployment choose the reviewed configuration.
 - Provide a one-way, paired migration with a reproducible rollback and no credit from mixed software versions.
 
@@ -48,14 +56,17 @@ The proposed successor is [CamillaWatchdog native supervisor V3.3](/home/ozie/ca
 
 Use the existing `camilladsp-protected` branch at the exact beta 3 pin above. Verify the untouched upstream source before baselining. Trace each port to its reference revision and behavior. Preserve the reference branch, diagnostic planning, qualification artifacts and package pins. Keep the fork history separate.
 
-Use reviewable incremental commits: isolated sample engine, ordinary/guard path integration, backend evidence, interface, and cross-repository handoff. Preserve the selected v5 source, workspace, schema, API and ordinary build options; do not merge updates from a moving `next5` or another fork branch during this rebuild. Baseline upstream first, using both ALSA build variants and available dummy/device tests; document any existing failures. A pin change requires an explicit review of its impact on parity, compatibility and qualification. Measure the new branch by what it adds to the pinned v5 base, not by how many lines it deletes from the old branch.
+Separate the detector, managed admission and guard, ALSA evidence, interface and owner handoff
+into reviewable changes. Retain the pinned workspace, native APIs and both original ALSA baselines
+for comparison. Document failures. Review parity, compatibility and qualification implications
+before changing the pin. Compare upstream edits separately from new protection modules.
 
 **Alternatives:** untangle the existing integration, reimplement on v4.1.3, or pin the older beta.2 tag. The first carries unwanted assumptions forward; the v4 base would require a second integration migration later. The beta.2 tag lacks relevant subsequent upstream improvements (e.g. [threaded resume #569](https://github.com/HEnquist/camilladsp/pull/569), [backlog recovery #573](https://github.com/HEnquist/camilladsp/pull/573) and [fader fixes #593](https://github.com/HEnquist/camilladsp/pull/593)). The newer pinned source is a deliberate engineering choice; it remains pre-release software and must pass a clean baseline and complete replacement qualification.
 
 ### 2. Explicit ownership and dependency direction
 
 ```text
- Generic CamillaDSP configuration / native processing / volume
+ Validated managed graph / native v5 processing and volume
                        |
                  final candidate
                        v
@@ -64,11 +75,12 @@ Use reviewable incremental commits: isolated sample engine, ordinary/guard path 
          Assessment / fault / observation evidence
                        v
      FinalGuard [fault latch + immediate containment
-                  + optional externally owned digital hold]
+                  + Watchdog-controlled digital hold]
                        |
-             current assessed/contained chunk
+             assessed signal or contained zeros
                        v
-     Playback adapter [submission + actual consumption facts]
+     Standard ALSA [verify conversion, authorize immutable PCM,
+                    submit and observe actual consumption]
                        |
        Pushed protocol 3 facts + exact receipts
                        v
@@ -85,7 +97,7 @@ Guard, conversion and relevant PCM owners also have a direct emergency path to t
 |---|---|---|
 | Sample detector algorithm, numerical limits and effective observation window | CamillaDSP | Validate inputs, compute, contain, report. Detector coefficients/thresholds are from configured plans. |
 | Mapping of physical speaker destinations and policy/route approval | Watchdog + deployment owner | Resolve supplied logical identifiers and lanes; report effective plan and declared provenance; do not certify the physical wiring. |
-| Hardware/rate/clock/transport/backend choice, including capture width/format, ALSA geometry, build and software or hardware rate adjustment | Controller / Buildroot / associated ingress owner | Ordinary configuration and backend negotiation; report actual opened settings. Enforce the standard-only protected playback boundary outside the detector. |
+| Capture, rate, clock, transport, ALSA geometry and rate adjustment | Controller / Buildroot / associated ingress owner | Validate and negotiate the selected configuration. Report actual settings. Enforce standard ALSA playback outside the detector. |
 | Stream generations and exact consumed-frame evidence | CamillaDSP | Maintain factual continuity and distinguish unsupported evidence. |
 | Independent deadlines, genuine startup/recovery, reset authorization, hardware checks, thermal/vehicle policy, heartbeat/fault GPIO and amplifier release | Watchdog | No decision about hardware release; report candidate and local state, execute authorized exact-state local operations. |
 | Managed disrupt/restore, input/source grants, preparation and content delivery | Controller | Normal graph/device/control APIs; no knowledge of renderer items or controller milestones. |
@@ -141,14 +153,19 @@ and [exact outcomes](/home/ozie/carmilla/CamillaWatchdog/openspec/changes/native
 Inhibit on the first sufficient finding. Retain the primary diagnostic and bounded membership by
 detector and destination, including shared lanes. Group new occurrences by assessment. Preserve
 ordered clear-to-trip edges within a block and invalidate stale acknowledgements even if the primary
-and final values stay unchanged. Incomplete assessment blocks recovery. Masking and gaps invalidate
-recovery continuity without proving clearance.
+and final values stay unchanged. Masking and gaps invalidate recovery continuity without proving
+clearance. An incomplete assessment retains all known faults and unknowns. Refuse in-place RESET.
+Allow only [guarded manual replacement](../../../../CamillaWatchdog/openspec/changes/native-wp0-contract.md#dsp-incident-and-power-history)
+after verified independent inhibition, exclusion of unassessed output, settlement of outstanding
+effects and power reconciliation. Keep every applicable latch and start held with fresh proof.
 
 Watchdog alone keeps one pending manual request. Cancel on any new fault, loss of recovery
 continuity or service replacement. No DSP RESET runs while waiting for cooling. Once eligible,
 recheck all prerequisites and submit one exact RESET with its ordinary deadline. Preserve every
-compatible power estimate. Only speakers with actual power trips require both enabled estimates
-strictly below 0.60 times their respective linear limits. A raw veto alone adds no cooling wait.
+compatible power estimate. For a complete assessment, require both enabled estimates strictly
+below 0.60 times their respective linear limits on each power-tripped speaker. A raw veto alone
+adds no cooling wait. In guarded replacement apply the same margin wherever a power trip cannot
+be excluded.
 
 Watchdog supplies continuously verified absence of drive after measured runoff. Bind each interval
 to its source, attempt, prior credited end and completed exposure prefix. Apply normal exponential
@@ -162,26 +179,54 @@ including the original rate and limits. Real shared memory, crash publication or
 exclusion of unverified output and physical runoff and cooling qualification remain separate
 obligations.
 
-### 4. Make final guard opt-in and integrate at the existing final boundary
+### 4. Require the final guard on every executable path
 
-Extend the native `camilladsp-schema` configuration types/validation with a final-only protection configuration and compile an optional guard bound to the actual prepared graph in the engine crate. Retain the v5 schema/runtime separation; no ALSA or detector runtime state in the schema crate. For an ordinary graph, no guard is required and no protection-specific status owner or synchronization is installed. Keep the backend and build options present in the pinned v5 base available; do not reinstate v4-only backends or force global Linux/f64/ALSA constraints. v5 uses `CamillaFloat` and the optional raw `camillafloat_f32` compiler configuration rather than the old `32bit` feature. For a protected graph, explicitly require that its final processor is unique, enabled and placed after all actual signal transforms, with a supported numeric representation and a playback path that guarantees local containment. Unsupported f32 or backend combinations can be rejected by the selected capability until implemented and verified, without banning ordinary builds on that platform. Preserve the same guard location/semantics for offline tests as for live processing.
+Keep generic v5 parsing, device-free plan compilation and replay separate from permission to run.
+The [offline preview](graph-validation.md#design-and-observations) accepted absent protection,
+defaulted to `SignalOnly` and admitted weaker graphs after Stop. Those results describe the earlier
+model. They confer no executable rights. Keep public validation in `camilladsp-schema` and prepared
+runtime state in the engine. A runnable graph always owns a validated managed plan. This removes
+mode selection, optional guard dispatch, downgrade transitions and parallel recovery paths.
+
+Use one admission check for initial file and standby loads, SIGHUP, full YAML/JSON replacement,
+merge patch, pointer replacement, implicit restart, recovery and a new run after Stop. Resolve edits
+against the installed graph, including defaults, overrides and substitutions. An untouched field
+in a merge retains its value. Reject missing or null protection or managed settings, signal-only
+requests and disabled, duplicate, bypassed or misplaced guards. Require exactly one enabled guard
+after all processing and gains, full output width and required target coverage. Check the effective
+geometry, precision, capacity, actual build, backend and negotiated capabilities before activation.
+Reject unsupported combinations, including unverified f32 playback, without fallback.
+
+Reject invalid edits before replacing a valid graph or triggering a restart. Preserve installed
+identity, gate, pending commands and histories subject to independent expiry and faults. After Stop,
+require verified retirement of output, commands and evidence under inhibition before a new run.
+Recheck admission from scratch and start held without inherited opening rights. If a reopen fails,
+stay held or stopped.
 
 At each final candidate boundary carry out these steps in order.
 
-1. Apply pending restrictive fences, exact reset or observation setup as applicable. Read the actual applied Main gain, mute and ramp metadata for this chunk. Assess the full shape and all samples in the context required by §5.
-2. Latch the first attributable fault and invalidate obsolete credit. Contain the complete prohibited or structurally invalid candidate with all-output zeros or discard for an unusable shape. A managed emergency also takes the direct path in §7. Containment never waits for delivery.
-3. Resolve any pending OPEN against that assessment, then select the actual output. Commit the corresponding forwarded trajectory and generation-bound metadata. A later interruption fences every dependent prediction as specified in §6.
-4. Submit only the post-guard output to a supported playback adapter. Include final assessment in measured processing load.
-
-A healthy unheld chunk passes unchanged. Preserve native gain, ramp placement, admitted fade-out and applied provenance through mixer chunk replacement. Containment never waits for mute, fade or amplifier sense.
-
-Compare the fully resolved replacement with the installed run before committing a full reload, patch, partial update or implicit device restart. Reject guard removal, bypass, nonfinal placement, weaker required coverage and managed-to-signal-only changes, including omission that defaults to a weaker mode. Leave the installed identity, hold, pending authority and histories unchanged on rejection. Require an explicit Stop, retirement of old commands, queues and evidence, and a separately configured new run for a downgrade. A managed deployment also requires independent inhibition. No ordinary or signal-only run can satisfy the managed binding.
+1. Apply restrictive fences and eligible RESET or OBSERVE. Bind actual Main gain, mute and ramp
+   metadata through mixer replacement. Assess the full final shape and samples under §5, including
+   every lane without a configured target and all 24 outputs in the initial pair.
+2. Latch and publish the first attributable fault. Preserve concurrent findings and any incomplete
+   diagnosis. Contain the whole block and subsequent signal locally on failure. Use all-lane zeros
+   or discard unusable shapes. A discard supplies no buffer to conversion. Take the direct path
+   in §7 without waiting for publication, a mute, a fade or amplifier sense.
+3. Resolve pending OPEN against that assessment. Preserve native samples and admitted fade timing
+   for healthy open output. Commit the selected forwarded history and generation-bound span once.
+   Keep intentional containment zeros distinct from rejected storage and backend padding.
+4. Hand only the assessed result to standard ALSA for verified conversion and final PCM authorization
+   under §6. Include the assessment in measured processing load. A gap fences dependent predictions.
 
 Prepare and seal the guard plan together with the normalized v5 graph, including actual decoded file FIR taps if used. Reuse upstream impulses/coefficients cached during validation and prepared by `EnginePipeline` outside real-time work; add only the necessary identity binding and installation acknowledgement rather than rebuilding the old v4 preparation pipeline. Apply updates at a coherent processing boundary; do not publish queued-but-uninstalled configs. Preserve required local fault and compatible history across graph rebuilds, invalidate incompatible detector state explicitly under independent external hold, and report the resulting new identity/epoch. Unlike the old process-lifetime installation binding, the hardware route digest is not an immutable admission allowlist. Rate/model/routing changes must not silently assume old history or reset the external fatal latch; require stopped/inhibited retirement or a proven compatible migration. This is a generic state-integrity constraint rather than a rate or hardware whitelist.
 
-### 5. Separate optional digital hold from detector observation and external release
+### 5. Separate managed digital hold from detector observation and external release
 
-Signal-only protection passes valid unheld samples without a parent or system startup gate. A trip still requires an exact local reset, and model continuity prerequisites still apply. The selected managed profile additionally requires a persistent digital hold initialized closed before the first candidate. Only Watchdog can request a digital opening. The following operations are protocol 3 semantics, independent of wire spelling.
+Initialize the gate closed before the first candidate on every run. Only Watchdog issues the four
+operations below through the current authenticated protocol 3 session. Check the bound owner,
+process, installed graph, stream, generations and original validity at application. Absent, stale
+or lost authority keeps or returns output to hold. The device-free engine can evaluate eligibility
+and exercise recovery in tests. It provides no independent playback or runtime reset path.
 
 | Operation | Preconditions and effect at the DSP |
 | --- | --- |
@@ -194,11 +239,35 @@ There is no independently selectable `NORMAL` command. Reject a premature switch
 
 Main-muted and opening-ramp candidates earn no credit. Preserve a safe fade-out only on an already admitted opening in the same context. An unmute or ramp reversal closes the gate **before** its first opening sample. A newly masked first receipt cannot confer admission. On owner or session loss, incompatible change, trip or stream interruption, close, invalidate outstanding opening authority, fence dependent samples and report the restriction. A new owner never inherits opening rights.
 
-Watchdog obtains HOLD and OBSERVE under independent inhibition, checks the entire current interval and authorizes OPEN while still inhibited. Real forwarded output can then supply output-dependent demand or meter evidence. Python still requires full independent startup, proof, hardware, thermal, route and current source checks before a distinct `ARM_OUTPUT`. Controller retains the item until settled release and a current grant. For contained recovery CarControl can verify permission and restore actual unmute behind HOLD without a playback lease. Neither a grant nor amplifier release is a prerequisite for observing the candidate.
+Watchdog obtains HOLD and OBSERVE under independent inhibition, checks the entire current interval
+and authorizes OPEN while still inhibited. RESET leaves the gate held until fresh observation and a
+new valid OPEN. Real forwarded output can supply output-dependent demand or meter evidence. Python
+requires full independent startup, proof, hardware, thermal, route and current source checks before
+a distinct `ARM_OUTPUT`. Controller retains the item until settled release and a current grant.
+CarControl can verify permission and restore actual unmute behind HOLD without a playback lease.
+Observation requires neither a grant nor amplifier release.
 
 Serialize exact commands. Keep at most one pending OPEN, with a caller-supplied absolute monotonic deadline checked at enqueue, scheduling and commit. Equality expires. A restrictive fence preempts a pending OPEN and preserves its terminal rejection. Resolve cancellation or expiry and service HOLD, OBSERVE and RESET during pause or backpressure without inventing frames. On the V3.3 binding Watchdog caps the candidate wait at 10 ms and requires end-to-end resolution strictly before 30 ms from original submission, including terminal admission and any required assertion barrier. Preserve earlier enclosing deadlines across steps. Keep policy durations outside the generic engine. The DSP can reject a command but cannot extend it. An ambiguous outcome leaves external inhibition in force.
 
 A free-standing context switch could bypass the decisive veto. Autonomous opening on readiness would also let a detector decide activation. Coupling the change to successful OPEN leaves that decision with the external owner.
+
+#### Inhibited checkout
+
+Preserve normal managed startup and the upstream four-party barrier. For the two
+[finite trials](../../../../CamillaWatchdog/openspec/changes/native-wp0-contract.md#finite-start)
+only, isolate a one-time wait at the standard ALSA start points. Keep MOTU timing capture separate.
+Service Watchdog commands while deferring signal capture and playback priming. With HOLD and
+OBSERVE applied, Controller and Backend Manager independently verify the same pristine attempt
+from frame zero via separate read-only cursors, notifications and expiry. Watchdog checks both
+and continued inhibition. Backend Manager executes the Controller-reserved start once. Recheck
+at the trigger, record the first frame and run independently of both readers. Reject early activity,
+uncertain start, missing history or loss of either reader. This adds no protection command.
+
+Keep physical inhibition throughout, without ARM_OUTPUT or music grants. Preserve silent join
+strictly before writer start +2 s and every earlier limit. Trace held assessment (③) through
+the final candidate separately from an entire post-OPEN sequence through converted PCM, accepted
+prefixes and MOTU ring consumption (⑤). Require seal and reconciliation before Stop. USB delivery
+(⑥) remains a separate Buildroot proof.
 
 ### 6. Separate playback evidence from hardware admission
 
@@ -208,16 +277,46 @@ write in one loop. Use its upstream device loop and add only the hooks needed to
 guarded spans and observe accepted writes and consumption at the negotiated geometry.
 Reuse the accounting concepts from `3e53129:src/protection/playback.rs`.
 
-Preserve upstream build selection and leave `threaded-alsa` unchanged for ordinary use. At runtime
-integration reject any protected playback request outside standard ALSA before activation, without
-fallback or downgrade. This check belongs outside the standalone engine. Keep earlier measurements
-and failures for both builds. They confer no timing credit on beta 3.
+Reject threaded, ambiguous, unknown and non-ALSA playback before activation without fallback.
+Keep both upstream build results and failures as comparison evidence only.
+
+#### Final PCM authorization
+
+Apply [A3](../../../../CamillaWatchdog/openspec/changes/native-integration-decisions.md#no-unassessed-dsp-output)
+in the existing standard ALSA loop. Watchdog OPEN permits digital forwarding. CamillaDSP alone
+authorizes each exact signal span after complete assessment and verified conversion. Bind the
+immutable bytes across all lanes to the DSP instance, device, stream, installed graph, applied
+gains, frame range, uninterrupted protection history, generations and original ends. At every
+offer, including retry and recovery, check identity, ordering, remaining extent and applicable
+limits. No raw chunk, missing decision, failed conversion, lost handoff, substituted bytes or
+retired range can supply signal. Do not recover rejected storage by inspecting its contents.
+Trace verified containment zeros separately. On actual or suspected bypass require strict input
+withdrawal and independent inhibition immediately. No Backend exception applies.
+
+For an isolated later signal trip freeze the exclusive end of the contiguous PCM finally authorized
+strictly before detection. Exclude the whole tripping block and later signal. Under
+[D05](../../../../CamillaWatchdog/openspec/changes/native-integration-decisions.md#completing-a-partial-pcm-write)
+only an unchanged earlier remainder can complete once in order with history intact. Individual write
+expiry alone need not discard that remainder. Never extend any independent limit, delay shutdown,
+assume unknown acceptance was zero or renew permission. If order or extent is uncertain, withhold
+disputed frames and reconcile in-flight effects. Bound outstanding software, in-flight, ALSA, USB
+and device frames together, including uncertainty, to
+[41 ms of nominal audio](../../../../CamillaWatchdog/openspec/changes/native-integration-decisions.md#combined-buffered-audio).
+Withhold further offers if the bound is unproved.
+
+#### Write and consumption evidence
 
 At the **actual PCM write/observation boundary** of standard ALSA track successful accepted hardware frames, and conservatively derive hardware consumption from actual ring availability and submitted ranges. Distinguish all device frames from the mapped guarded frame intervals: upstream priming, pause/stall silence, backlog trimming/drops and unguarded padding have no current candidate stamp. Detector-contained zeros from a valid stamped candidate remain eligible guarded samples; backend-generated silence must never advance guarded progress or qualifying evidence. Partial writes must count their accepted prefix once; any dropped guarded range or ambiguous continuity invalidates and retires its evidence rather than compressing or relabeling the protected source frame timeline. Retain actual prefix accounting after XRUN/suspension/disconnect; an old queued suffix/remainder must not reach a fresh stream or restore its evidence. Never count enqueue, conversion, software-ring consumption or buffer-estimator updates as hardware consumption.
 
 **Silence inserted between candidates is a discontinuity.** Padding can change the modeled signal even if no candidate is dropped. A frame counter alone misses the change in excitation. Priming before the first protected span earns no credit. After the stream begins, the standard ALSA writer must retire the generation before inserting padding or allowing any affected suffix to resume. On an unexpected gap, revoke at detection. Publish the restriction directly, close managed output, invalidate the old observation and both affected excursion trajectories, and fence all work in flight at the final write, including queued spans and partial remainders. Do not rely on notification reaching processing before its next enqueue.
 
-Count an accepted prefix once under its original identity. If the boundary, residual queued output or the history after interruption cannot be bounded, stop protected forwarding. Preserve trip and compatible thermal memory. Establish a new frame floor, zero-credit baseline and full validated model settling interval with observable candidates and contained output before any resumption that relies on the model. Check the first forwarding transition against that actual history. Managed operation additionally needs fresh OBSERVE, OPEN and external qualification. Signal-only operation must still enforce model settling or refuse resumption. A stamped, intentionally contained block advances forwarded history with zeros and does not create this discontinuity.
+Count an accepted prefix once under its original identity. If the boundary, residual queued output
+or history after interruption cannot be bounded, stop forwarding. Preserve trips and compatible
+thermal memory. Establish a new frame floor, fresh OBSERVE, zero-credit baseline and full validated
+settling interval with observable candidates and contained output. Check the first forwarding
+transition against actual history. Resumption requires a fresh OPEN and independent system
+qualification for release. Intentional stamped containment zeros advance forwarded history with
+zeros without creating a discontinuity.
 
 Use the [synthetic model](../../../testdata/excursion-model.json) and independent scalar recurrence from `8142520:src/protection/excursion_tests.rs`. At 48 kHz, ramp an 80 Hz cosine linearly from zero to 0.99 FS over 48,000 frames. Insert 256 zeros before candidate frame 100,352 without changing the source index. Over 131,072 source frames the continuous peak is about 1.794 mm and the interrupted replay reaches 2.193 mm against a 2.1 mm limit. The stale suffix must never play on the old assessment. This synthetic digital check cannot establish a physical excursion envelope. The [separate terminal-excitation review](/home/ozie/carmilla/CamillaWatchdog/openspec/specs/tweeter-protection/spec.md#requirement-destination-specific-excursion-estimate) still covers every enable phase, buffered tail, cutoff, residual motion, model error and ring-down.
 
@@ -229,10 +328,10 @@ No guard-specific condition on capture backend, device name prefix, sample forma
 
 Track processed, submitted and consumed frame counters independently. Conservative playback observation intervals are retained from the last eligible availability observation; reset/retirement invalidates prior evidence even if a prefix remains accepted or the socket is responsive. No synthetic progress on wait, queue acceptance, stale stamps, pause, EPIPE, ESTRPIPE or device disconnect. A local hold generation/replacement fences queued samples, dropping or replacing retired pending output according to the documented continuity rule; already accepted PCM is accounted honestly, not falsely declared inaudible. HOLD receipt states local applied gate and relevant retirement/floor, never physical inhibition. Preserve post-guard RMS, presence, activity/silence and clipping/conversion facts tied to their corresponding frame intervals; local silence threshold is configured measurement data, not an amplifier idle timer.
 
-Keep the upstream ordinary ALSA end-to-end suites for standard and `--features threaded-alsa`.
-Exercise guarded spans and evidence on standard ALSA with scripted PCM and queue cases. Check
-explicit rejection on the threaded build. Require measured target load and separate approval of
-the actual standard ALSA binding before deployment.
+At 44.1 and 48 kHz verify valid managed playback and the
+[negative controls](../../../../CamillaWatchdog/openspec/changes/native-wp0-replays.md#no-unassessed-dsp-output)
+at the writer. Compare healthy samples with pinned upstream conversion. Require explicit threaded
+and unsupported backend rejection. Keep target load and approval of the actual binding separate.
 
 ### 7. Bind protocol 3 to the native supervisor
 
@@ -240,7 +339,7 @@ Use one protection schema version **3**, separate from the upstream v5 API, the 
 
 | Interface | Role |
 |---|---|
-| Native v5 tagged WebSocket | Ordinary configuration, lifecycle, volume and mute, plus a bounded non-consuming `GetProtectionStatus` snapshot for diagnostics, offline tooling and explicit consumer checks such as CarControl recovery. Only a separate signal-only run may accept an exact standalone reset here. No managed protection mutation or release credit from a snapshot. |
+| Native v5 tagged WebSocket | Configuration subject to admission, lifecycle, volume and mute, plus a bounded non-consuming `GetProtectionStatus` snapshot for diagnostics and explicit consumer checks such as CarControl recovery. Reject every protection command, including RESET. No release credit from a snapshot. |
 | Managed protocol 3 | One authenticated private `AF_UNIX/SOCK_SEQPACKET` session between DSP and native Watchdog, with separate bounded routine and urgent/control lanes. Only this session carries managed HOLD, OBSERVE, OPEN and RESET, exact results and ordered safety evidence. One command owner, one execution path. |
 | Direct emergency path in that session | Per-source preallocated restrictive record readable by the actuator and a dedicated nonblocking `eventfd` wake from the detecting owner. A wake can only restrict. It has no command, acknowledgement or reset authority. |
 
@@ -248,11 +347,11 @@ WebSocket polling couples detection to request and scheduling delay. A push stre
 
 | Evidence / control group | Required semantics |
 |---|---|
-| Schema, capability, identity | Protocol/export schema, source build identity, process/run identity, canonical installed graph and effective detector-plan digests; explicit no-guard/signal-only/managed distinction, actual geometry, ALSA implementation/build variant and distinct evidence capability. |
+| Schema, capability, identity | Protocol/export schema, build and process/run identity, canonical installed graph and effective plan digests, actual geometry, ALSA variant and evidence capability. Identify live managed state explicitly. Absent, stopped, invalid or foreign standalone reports cannot establish a current binding. |
 | Source clock and epoch | Comparable monotonic clock domain with boot/process/time domain as applicable, graph/processing/backend/reset generations, frame floor and observation/continuity generation; no serialization of local monotonic abstractions without a defined clock binding. |
 | Guard observation | Actual applied Main state and ramp, source time, coverage, attempt, context, zero-credit baseline, continuous observable interval, required frames, veto and durable interruption generation. Separately expose hold state and applied revision. No DSP release verdict. |
 | Fault | Complete incident membership, recovery continuity, occurrence generations and primary reason, origin graph/plan attribution, destination/policy/lane/polarity/frame and occurrence source time; independent of status consumption. |
-| Progress and output | Independent guarded, converted, submitted and hardware-consumed ranges, counters, intervals and validity. Preserve completed-write RMS, presence, cumulative activity, silence, clipping, occupancy and their source boundaries. Include each emergency owner’s contiguous safe completion and restrictive watermark. |
+| Progress and output | Separate assessed, contained, forwarded, converted, authorized, submitted, accepted and hardware-consumed ranges, counters, intervals and validity. Preserve completed-write RMS, presence, cumulative activity, silence, clipping, occupancy and their source boundaries. Include each emergency owner’s contiguous safe completion and restrictive watermark. |
 | Control requests | Version, authenticated session, owner, ID, operation, expected process, pipeline, backend, reset, trip, control, attempt, hold and observation revisions, frame floor and absolute validity. Bind the selected external profile through the session without adding policy to the DSP. |
 | Receipts | Queued versus terminal applied/rejected disposition with matching ID, applied generations/floor, reason and affected local state. Older requests, expired/pending commands and incompatible clocks/epochs cannot authorize output. |
 
@@ -287,13 +386,18 @@ Create a behavior/port ledger against the pinned v5 baseline before modifying th
 | `0d44164`, `62a9bd4`, `8142520`, applicable parts of `01dfc27` (Volume/mute) | Prefer native v5 fader architecture and post-beta.2 [#593](https://github.com/HEnquist/camilladsp/pull/593) fixes/tests for muted edits, limits and ramps. Verify startup/first-sample ceiling, Main/Aux, interrupted/reshaped ramps and actual applied candidate metadata; add only missing regression behavior/provenance. Do not port the old Volume implementation. |
 | `b80681b`, `4082e4c` (FIR/capture dependencies/config validation) | Upstream [#527](https://github.com/HEnquist/camilladsp/pull/527) reuses validated FIR taps and [#554](https://github.com/HEnquist/camilladsp/pull/554) retains processor channels before the first mixer; use v5 schema validation, impulse/cache and config diff paths. Check decoded-tap identity, capture-mask changes and processor-kind reload independently; add only missing protected identity or lifecycle guarantees. |
 | `3624098`, `d2c63b0` (RT preparation/performance) | Prefer v5 supervisor-side transformed FIR preparation, reusable/cache paths, native RT queues, performance optimizations and dummy/backend benches rather than porting yield workarounds or copying policy maps. Verify status/control timing, actual sample semantics and only add needed protection preallocation/owner work. |
-| `c20b2a1`, `916b965`, relevant parts of `68eadef`/ `517d41a` (ALSA recovery) | Prefer upstream standard and threaded recovery/priming/backlog behavior ([#557](https://github.com/HEnquist/camilladsp/pull/557), [#560](https://github.com/HEnquist/camilladsp/pull/560), [#562](https://github.com/HEnquist/camilladsp/pull/562), [#569](https://github.com/HEnquist/camilladsp/pull/569), [#573](https://github.com/HEnquist/camilladsp/pull/573), [#586](https://github.com/HEnquist/camilladsp/pull/586)). Keep native clock/rate-adjust and buffer policy. Verify ordinary recovery, end-of-stream drain and cancellation on both builds. Add protected generation fences, provenance and exact write/consumption evidence only on standard ALSA. |
+| `c20b2a1`, `916b965`, relevant parts of `68eadef`/ `517d41a` (ALSA recovery) | Reuse upstream standard ALSA recovery, priming and backlog handling ([#557](https://github.com/HEnquist/camilladsp/pull/557), [#560](https://github.com/HEnquist/camilladsp/pull/560), [#562](https://github.com/HEnquist/camilladsp/pull/562), [#569](https://github.com/HEnquist/camilladsp/pull/569), [#573](https://github.com/HEnquist/camilladsp/pull/573), [#586](https://github.com/HEnquist/camilladsp/pull/586)). Keep native clock/rate-adjust and buffer policy. Verify managed recovery, end-of-stream drain, cancellation, generation fences, provenance and exact write/consumption evidence. Leave threaded code untouched. |
 | `0e4305c`, `3997d25`, `aab0b3e`, `68eadef`, `a1a3764`, `4d1ea8b`, `517d41a` (owner/config/stop) | Start from v5 `EnginePipeline`, engine and WebSocket config submission/validation, shutdown and RT-channel architecture. Verify ordered edits, installed-not-queued identity, owner servicing during idle/backpressure and stop/disconnect/failed reopen; port the missing guarantees only, never the v4 supervisor or old activation machine. Upstream's lifecycle/queue changes are not by themselves proof of all these contracts. |
-| `584bfe9`, `33fd489`, `a8518fc`, `beac3e9` (identity/evidence) | Reuse relevant protection-specific canonical identity, coherent non-consuming evidence, exact epoch/receipt and sealed-plan concepts atop v5 prepared config and typed schema; no mandatory guard, v4 custom protocol parser or fixed record layout. |
-| `5be7df1`, `e875c68` and archive/clean-build restrictions | Keep the pinned v5 workspace, stated Rust minimum (1.95), dependencies and CI feature matrix, including dummy and both ALSA E2E variants. Respect upstream Rust minimum and deployment packaging reproducibility, scope protection precision/platform constraints to the capability. Do not port old fork-wide restrictions, pins or blanket dirty-worktree build guard. |
+| `584bfe9`, `33fd489`, `a8518fc`, `beac3e9` (identity/evidence) | Reuse relevant protection-specific canonical identity, coherent non-consuming evidence, exact epoch/receipt and sealed-plan concepts atop v5 prepared config and typed schema. Require final guard admission without the v4 custom parser or fixed layout. |
+| `5be7df1`, `e875c68` and archive/clean-build restrictions | Retain the pinned v5 workspace, Rust minimum (1.95), dependencies and reproducible packaging. Keep useful feature, dummy and build comparisons. Test threaded rejection. Do not port blanket platform, pin or clean-tree restrictions. |
 | `a9d5613` and active diagnostics proposal | Reuse native v5 dummy backend, upstream end-to-end harness and relevant reference evidence tests. Port only the bounded feature-gated protection capture/replay capability needed for replacement qualification, parameterized by actual dimensions/PCM representation. Existing `native-protection-measurement-diagnostics` stays separate; document any future forward-port dependency explicitly. |
 
-The old source branch is a detector/safety regression reference, not the implementation of ordinary DSP functionality. Retain upstream tests whenever sufficient; reuse reference tests specifically for uncovered behavior, with reasons in the ledger for equivalent upstream coverage or exclusions. Require both the upstream baseline and rebuilt tests, including both ordinary ALSA builds and protected standard ALSA, without conflating ordinary v5 waveform changes with detector regressions. Do not add duplicate test cases merely to assert fixed values. Required qualification gates remain independent of this coverage decision.
+Retain upstream tests where sufficient. Use reference tests for uncovered behavior and document
+exclusions. Keep the unmodified upstream baseline and device-free comparisons separate from
+managed playback acceptance. Distinguish v5 waveform changes from detector regressions. Check
+upgrade effort against a later upstream revision once a patch exists, without changing the pin.
+Record conflicts in existing files separately from new modules. Revisit any design requiring a
+copied backend or large rewrite. Qualification gates remain independent.
 
 ## Risks / Trade-offs
 
@@ -303,7 +407,9 @@ The old source branch is a detector/safety regression reference, not the impleme
 - **Contained opening and native mute change semantics** → Preserve actual-volume provenance and known muted/ramp/held-qualification regressions; test the first opening sample, concurrent stale OPEN, post-hold current evidence, and same-boundary reset/retrip. Require explicit external agreement on the changed digital opening protocol.
 - **Graph identity changes while the old thermal/fault history is interpreted under another plan** → Separate observation/state compatibility from package approval. Preserve origin and compatible history, hold and explicitly retire incompatible state; require fresh external recovery.
 - **A stale playback tail survives local digital closure** → Generation fencing, exact already-submitted accounting and independent physical inhibition; no assertion that digital zeroing/flush proves analogue silence or amplifier safety.
-- **A managed graph silently loses its hold** → Check the effective mode on every live install path. Require managed coverage and exact capability in the offline and live Watchdog binding, Controller admission and Buildroot launch policy.
+- **A graph silently loses its hold** → Recheck every executable entry, including Stop followed
+  by a fresh run. Require managed coverage and exact capability in the Watchdog binding, Controller
+  admission and Buildroot launch policy.
 - **Rewrite becomes a second giant fork** → Small commits, source/port log and dependency boundary review; no cross-repository scheduling, hardware or approval tables in detector code; new external responsibilities require an explicit architectural change.
 - **Queue activity, synthetic silence or dropped spans inflate hardware progress** → Preserve exact accepted prefixes and count only current guarded consumption on standard ALSA. Reject protected playback on other paths.
 - **v5 pre-release behavior and breaking APIs create regressions** → Establish the exact pinned baseline and use its native schema, graph preparation, ordinary WebSocket commands and E2E tests; migrate and verify all affected clients/graphs/packages with matching versions before deployment. Do not copy v4 implementations to conceal incompatibility.
@@ -311,8 +417,13 @@ The old source branch is a detector/safety regression reference, not the impleme
 
 ## Migration Plan
 
-1. **Preserve and establish baseline:** Record the exact pinned upstream and reference identities, baseline both ALSA builds and available v5 ordinary/dummy/E2E tests, preserve existing package pins and qualification evidence. Use the prepared worktree and reviewed replay inputs. No deployment or source branch mutation.
-2. **Engine and integration:** Complete device-free detector parity, generic geometry, optional guard, managed gate, ordinary v5 regression and standard ALSA evidence and protected threaded rejection checks. Preserve explicitly documented engineering support limits. Add bounded replay fixtures without target activation. Determine protocol field schema together with Watchdog/Controller before binding implementation.
+1. **Preserve the baseline.** Keep both upstream ALSA builds and available v5 ordinary, dummy
+   and end-to-end results for comparison. Retain the pinned source, package and qualification
+   references, prepared worktree and reviewed replay inputs.
+2. **Engine and integration.** Retain device-free parity and generic geometry. Start with mandatory
+   admission and rejection controls. Bind final assessment and hold to the prepared graph and
+   standard ALSA writer. Agree protocol semantics with Watchdog and consumers before binding
+   implementation. Keep playback unavailable until all enforcement is in place.
 3. **Companion contracts:** The following are required owner handoffs, not files edited by this DSP change.
 
    | Owner / current artifact | Required delta |
@@ -325,6 +436,16 @@ The old source branch is a detector/safety regression reference, not the impleme
 
 4. **Feasibility before production migration.** Require the three V3.3 prototypes for emergency delivery, continuously revocable controls and integrated native opening. At 48 and 44.1 kHz replay suppressed notification with a stalled publisher, quiet playback, digital silence, startup, at least 500 ms of pending demand without a grant, recovery, missed invalidation, wedged owners and first handoff at expiry. Use standard ALSA for protected trials. Count wakeups and their causes across producers, consumers and helpers. No relocated polling, fabricated progress, automatic renewal or lost safety bound. Literal 25 ms local acquisition still governs the current Controller. A successor requires owner-reviewed failure-by-failure equivalence, including independent expiry on silent stalls and immediate cancellation of affected demand. An unavailable or unproven replacement blocks migration. Keep device-free work independent.
 
-   **Software acceptance and matched image.** Require strict parser and control replay, actual versus requested identity, malformed, stale and mixed-version rejection, paused or blocked owner handling, backend evidence, ordinary API compatibility and independently reproduced consumer behavior. Pin production and diagnostic builds separately.
-5. **Target qualification, separately authorized:** The replacement candidate needs applicable loaded guard/source-progress timing on its standard ALSA hardware path, hardware inhibition/kill-chain, startup/unmute, pause/reset, fault recovery, process loss/disconnect, profile mismatch, native rate transition and held opening evidence. Initial target profiles are the existing reviewed 48/44.1 kHz configurations as selected by their separate milestones; geometry/clock choices are supplied by those owners, not this detector. Independently qualify each actual build/transport binding before it is approved for deployment. A result for one backend cannot qualify the other; no software test at different rates/widths or with rate adjustment disabled grants target qualification. Apply the agreed successor transport gates and every retained hazard and recovery bound to the exact candidate. Follow existing disconnected-amplifier bench safety and separate connected-amplifier/deployment owner decision; no physical test is authorized by this proposal.
+   **Software acceptance and matched image.** Verify managed playback at both initial rates,
+   every entry path, exact PCM through partial returns, actual versus requested identity, malformed,
+   stale and mixed-version rejection, paused or blocked owner handling, backend evidence, ordinary
+   v5 controls and independent consumer behavior. Verify algorithms, speaker calibration and routing
+   independently. Pin production and diagnostic builds separately.
+5. **Target qualification.** Independently qualify every actual standard ALSA binding. Start with
+   the reviewed 44.1 and 48 kHz profiles at their respective milestones. Each later rate requires
+   separate qualification. Verify loaded guard and progress timing, hardware inhibition, kill chain,
+   startup, unmute, pause, reset, fault recovery, process loss, disconnect, profile mismatch, rate
+   transitions and held opening. Apply every agreed transport, hazard and recovery bound to that
+   candidate. Keep disconnected-amplifier bench safety and separate approval for connected
+   amplifiers and deployment. This plan authorizes no physical tests.
 6. **Cutover/rollback:** Only install and select the reviewed matched DSP/Watchdog/Controller/config/assets with confirmed independent inhibition. Reject mixed old/new versions, stale identities and revoked transaction/qualification state. Fresh independent verification is required before release. If any gate fails, retain inhibition; restore the whole approved previous bundle (not a single binary), retire old grants and re-run its required verification. Do not destroy prior artifacts or reinterpret their evidence as rebuilt qualification. Coordinate retirement of the old integration only after accepted replacement, retained reproducibility and separate deployment authorization.

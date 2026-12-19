@@ -1,6 +1,6 @@
 # DSP 4.1 · device-free graph validation
 
-17 December 2026 · [Migration inventory](migration.md) · [Task scope](tasks.md#4-integrate-optional-protection-into-ordinary-camilladsp)
+17 December 2026 · [Migration inventory](migration.md) · [Current task](tasks.md#4-require-managed-protection-for-every-playback-graph)
 
 **Passed in isolation.** The offline preview validates graph replacements. The ordinary loader
 rejects the new key before installation. No executable protection, live edit, audio hook,
@@ -314,13 +314,14 @@ observations. It cannot verify external inhibition, negotiated PCM, installed id
 actual queues, command retirement, latches, histories, elapsed time, availability or physical
 effects. No device or service tests ran. No timing or physical credit follows.
 
-The smallest next check is an independent rerun of the R48 override and target deletion,
-comparing the prior plan, effective geometry and ID after rejection. Before activation,
-cover actual startup, file, SIGHUP, WebSocket and implicit restart paths against the
-installed run. Verify actual
-capabilities and geometry under inhibition, full prepared identity and truthful installation,
-history preservation and independent retirement. Enforcement must exist before any protected
-graph can run.
+**Next check after the [19 December decision](../../../../CamillaWatchdog/openspec/changes/native-integration-decisions.md#scope-of-the-protected-camilladsp-fork).**
+Keep the preview matrix above as historical evidence. At both rates use valid managed controls
+and require executable rejection of absent protection, omitted mode, explicit `SignalOnly` and
+downgrade after verified Stop. Repeat the R48 override and target deletion, comparing the prior
+plan, effective geometry and ID after rejection. Cover real startup, file, SIGHUP, WebSocket,
+implicit restart and recovery paths. Verify capabilities and geometry under inhibition, full
+prepared identity, truthful installation, history preservation and independent retirement.
+Keep playback unavailable until all enforcement is in place.
 
 Stop before 4.2. WP1, DSP 2.6, Backend 4B/4C, iteration 5 and B-P1b remain blocked.
 Keep denial on incomplete evidence and all deadlines. This Stop model cannot authorize

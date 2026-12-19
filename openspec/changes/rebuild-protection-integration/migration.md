@@ -67,7 +67,7 @@ Keep strict UTF-8 and fragmentation bounds. Never automatically repeat an uncert
 | Owner and caller | Required change and decisive check |
 |---|---|
 | Watchdog, `camilladsp_watchdog.py` 1521–1523, 11047–11075, 13077–13122, 13192, 13563–13582, 14882–15005, 15288 onward | Port grouped client connection/version, state/stop reason, file path, active configuration, `/devices`, clip, Main, emergency mute, capture rate, adjustment, buffer and load. `GetConfig` and `GetConfigJson` return YAML and JSON strings. `GetConfigValue` takes `value`, `SetConfigValue` takes `pointer` and `value`. Preserve ordered baselines and timeouts. Disable one diagnostic and prove no call. A disabled `GetBufferLevel` zero cannot replace independently measured occupancy. |
-| Watchdog raw socket, same file 640–643, 5117–5135, 12196–12273 | Retire fast `GetProtectionStatus`, `SetProtectionContext` and `ResetProtection` only in a matched successor. One private native Watchdog owner commands managed protection. No managed WebSocket mutation, polling, delegated reads or snapshot fallback. Verify stale owners, gaps and old envelopes fail closed. Keep installed timing in force. |
+| Watchdog raw socket, same file 640–643, 5117–5135, 12196–12273 | Retire fast `GetProtectionStatus`, `SetProtectionContext` and `ResetProtection` only in a matched successor. One private native Watchdog owner commands managed protection. Reject all WebSocket protection commands, including reset. No polling, delegated reads or snapshot fallback. Verify stale owners, gaps and old envelopes fail closed. Keep installed timing in force. |
 | Controller, `carmilla_controller/fixed_graph.py` 33–38, 95–116, 147–156, 250–254, `graph_transaction.py` 1264, 2655–2656, `mpd_mute.py` 220–257 | Replace raw status and profile comparisons with matched selection evidence. Preserve inhibited serialization, exact recipient and post-reconnect identity. Remove alternate Stop on Manager-owned images. Replace raw GetMute sampling with source-stamped applied Main projection under the agreed acquisition rules. Test replaced target, stale mute and both original 25 ms cuts. |
 | Controller + Backend Manager, `finite_backend.py` 185–245 and `silent_backend.py` 101–110, 256–285, Backend `carmilla-backend/src/silent/evidence.rs` | Update remapped catalogs, clocks, proof and observation checks. Each reader needs independent read-only history solely during inhibited checkout. Verify either reader missing, late or overwritten denies checkout. Neither can command protection. |
 | Backend, `carmilla-backend/src/retirement.rs` 272–341, `bench/manager_incumbent.py` 97 | Replace masked six-byte quoted Stop and 12-byte packet with tagged `{"command":"Stop"}` (18 bytes, 24 masked), update packet type, buffer and fixtures. Retain exact peer and single send. Treat short delivery as unresolved. Check flat reply and independent retirement separately. |
@@ -105,8 +105,9 @@ evidence. A future diagnostic snapshot grants no opening, content or amplifier a
   and transitive dependencies, hash the target archive and executable. The ignored host lock
   is only for reproduction. `camillalib` → `camilladsp`, `PrcFmt` → `CamillaFloat`.
   Remove obsolete `websocket`, `asio-backend` and `32bit` flags. WebSocket is built in.
-  Use standard ALSA, f64 for the proposed pair. Distinguish threaded, test-only dummy,
-  diagnostic, optional secure WebSocket and `camillafloat_f32` builds.
+  Require standard ALSA and explicit managed protection for both graphs. Use f64 for the
+  proposed pair. Distinguish diagnostic, secure WebSocket and `camillafloat_f32` builds.
+  Verify rejection of threaded and other unsupported playback before activation.
 * Buildroot's `board/lattepanda/mu/rootfs-overlay/etc/camilladsp/fixed-48k.yml` 38–100,
   269–276, `scripts/protection_artifacts.py` 139–166 and `scripts/profile_reselection/`
   `prepare-managed-clock.py` 98–123, `stage.py` 81–144 and `stage-ordered-watch.py` 249–335
@@ -116,6 +117,9 @@ evidence. A future diagnostic snapshot grants no opening, content or amplifier a
   `camilladsp_watchdog.py` 1347 must independently verify a new normalized graph, algorithm,
   plan, FIRs, routing and actual installed identity. Reject duplicates, aliases, wrong types,
   stale/mixed assets and oversized inputs. Do not enroll live digests.
+* Check [managed admission](tasks.md#4-require-managed-protection-for-every-playback-graph)
+  on every install, edit and restart, including after Stop. The earlier unguarded v5 comparisons
+  are offline references only. Verify each new run starts held without inherited permission.
 * Rehearse a matched inhibited rollback of the complete set. Keep the two-rate comparison,
   hardware clock, six-rate work, image selection and deployment gates independent. Next ask
   each owner to reproduce the ordinary tagged readback and reject one mismatched identity on

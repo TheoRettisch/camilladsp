@@ -2,24 +2,44 @@
 
 ## Why
 
-The current protection fork couples harmful-audio detection to one installation's clocks, geometry and activation policy. Rebuild on a clean CamillaDSP 5 base and give [CamillaWatchdog native supervisor V3.3](/home/ozie/carmilla/CamillaWatchdog/openspec/changes/CamillaWatchdog-native-output-arbiter-plan-v3.3.md) the evidence and exact digital controls it needs to supervise that installation without polling.
+The [Carmilla fork](../../../../CamillaWatchdog/openspec/changes/native-integration-decisions.md#scope-of-the-protected-camilladsp-fork)
+needs one supervised playback path that cannot bypass protection during startup, edits or recovery.
+Rebuild on the pinned CamillaDSP 5 base with small, isolated changes so upstream fixes remain easy
+to adopt.
 
 ## What Changes
 
-- Use the isolated `camilladsp-protected` worktree at upstream [v5.0.0-beta.3](https://github.com/HEnquist/camilladsp/commit/49ffe5be49fa49e1506fc081abeb7537e7a8169d). Baseline both ordinary ALSA builds first. Reuse upstream fixes for FIR preparation, capture, faders, recovery, owner/configuration handling and shutdown wherever they cover the required behavior. Keep the historical detector comparison, later power and LF revisions, integration reference, package pin and signed image distinct.
+- Use the isolated `camilladsp-protected` worktree at upstream
+  [v5.0.0-beta.3](https://github.com/HEnquist/camilladsp/commit/49ffe5be49fa49e1506fc081abeb7537e7a8169d).
+  Keep both upstream ALSA baselines for comparison. Reuse the processing engine, FIR preparation,
+  faders, startup barrier and standard ALSA loop. Leave threaded ALSA source untouched.
 - Select corrected short and long power and tweeter LF for integration. Retain the historical
   replay. Bind guarded reset to the complete incident, preserve compatible speaker power through
   reset and replacement and account for verified absence of drive separately from held candidates.
 - Extract the device-free detector engine. Preserve numerical behavior, fault attribution and history. Derive timing and LF filter settling from the effective plan and geometry. Reject unsupported combinations before processing.
-- **BREAKING** Make protection opt-in. Ordinary graphs retain upstream behavior. Protected graphs require one final guard, complete coverage and immediate all-output containment. Keep signal-only operation independent. Managed graphs start held and cannot drop that contract through live edits. Watchdog authorizes digital opening after contained observation. The opening candidate itself must pass every pre-release veto.
-- Limit protected playback to [standard ALSA](/home/ozie/carmilla/CamillaWatchdog/openspec/changes/native-integration-decisions.md#playback-continuity-under-load). Preserve ordinary `threaded-alsa` unchanged. At integration, reject unsupported protected playback before activation without fallback or downgrade. Account for actual hardware consumption, fence queued output and retire affected model history on discontinuity, including inserted silence with no missing candidate. Report measured playback occupancy even with rate adjustment disabled.
-- **BREAKING** Replace protection protocol 2 with one typed protocol 3 contract. Managed production uses a private native subscription for pushed evidence, exact controls and terminal receipts, plus a direct emergency indication backed by a durable record. Watchdog independently enforces emergency and source deadlines. Preserve native v5 tagged WebSocket operations and a read-only protection snapshot for distinct consumers. No polling fallback or second managed command path.
-- Verify detector parity by version, both ordinary builds, protected standard ALSA, rejection on threaded builds and matched consumer behavior. Require the V3.3 feasibility trials before committing to production migration, then separate software, target and deployment decisions. Device-free detector work can proceed while owner agreements and timing evidence are pending.
+- **BREAKING** Require Watchdog-managed protection and standard ALSA for every executable graph,
+  including inhibited checkout. Reject unsupported configurations before activation. Remove
+  unprotected and signal-only playback, independent reset and downgrade, even after Stop.
+- Require one enabled final guard after all processing and gains. Assess every output and contain
+  the whole block locally on failure. Verify conversion and authorize the exact immutable PCM
+  before submission. Fence retired spans and measure hardware consumption and occupancy separately,
+  including with rate adjustment disabled. Invalidate affected histories on gaps or inserted silence.
+- **BREAKING** Replace protection protocol 2 with protocol 3. Every run starts held. Only Watchdog
+  issues HOLD, OBSERVE, OPEN and RESET over the current private native session. RESET leaves the
+  gate held. A fresh OPEN must pass all pre-release vetoes on the decisive candidate. Push evidence,
+  exact receipts and direct emergency indications backed by durable records. Keep independent expiry
+  and shutdown. Retain v5 configuration, volume, mute and read-only diagnostics over WebSocket.
+  Reject WebSocket protection commands and polling fallback.
+- Verify versioned detector parity offline, managed playback and rejection controls at 44.1 and
+  48 kHz, and matched consumers. Require separate qualification for later rates. Keep the
+  [V3.3](../../../../CamillaWatchdog/openspec/changes/CamillaWatchdog-native-output-arbiter-plan-v3.3.md)
+  feasibility, target and deployment decisions separate. DSP 2.6 and Watchdog WP1 remain blocked.
 
 ### Non-goals
 
 - Change detector algorithms, speaker limits, GPIO or kill-chain requirements, hardware, route approval or deployment rate policy.
-- Replace ordinary upstream DSP or ALSA behavior wholesale, promise every backend or precision, or follow a moving upstream branch.
+- Provide general-purpose playback compatibility, replace upstream DSP or ALSA wholesale, or follow
+  a moving upstream branch.
 - Implement sibling services, deploy a candidate, enable amplifiers or claim physical or six-rate qualification. Keep the existing `native-protection-measurement-diagnostics` change independent.
 
 ## Capabilities
@@ -27,7 +47,8 @@ The current protection fork couples harmful-audio detection to one installation'
 ### New Capabilities
 
 - `protection-signal-engine` covers detector semantics, validated geometry, continuous observation, fault and history lifetime.
-- `protection-runtime-integration` covers optional final protection, managed hold, candidate ordering, protected standard ALSA and rejection on unsupported builds and stream continuity.
+- `protection-runtime-integration` covers mandatory admission, held startup, final assessment,
+  authorization of converted PCM, standard ALSA continuity and rejection of unsupported playback.
 - `protection-system-boundary` covers versioned evidence, direct notification, exact controls, ownership and coordinated migration.
 
 ### Modified Capabilities

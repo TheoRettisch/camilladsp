@@ -20,7 +20,11 @@ CamillaDSP SHALL detect and contain hazards and report local facts. Watchdog SHA
 
 ### Requirement: Truthful versioned evidence and exported identity
 
-The DSP SHALL expose bounded, non-consuming status and versioned offline export from the same canonical installed or prepared graph, detector plan, resolved geometry, algorithm versions and FIR inputs. Separate executable provenance and declared configuration from process, mode, actual geometry, backend build, negotiated transport and evidence capability. Unknown or invalid evidence SHALL NOT imply health or approval.
+The DSP SHALL expose bounded, non-consuming status and versioned offline export from the same
+canonical installed or prepared graph, detector plan, resolved geometry, algorithm versions and FIR
+inputs. Separate executable provenance and declared configuration from process, managed state,
+actual geometry, backend build, negotiated transport and evidence capability. Absent, stopped,
+invalid or incompatible states SHALL NOT imply current managed playback or approval.
 
 #### Scenario: Export and corresponding installed graph
 - **WHEN** a graph and its assets are prepared offline and installed unchanged
@@ -42,6 +46,27 @@ One authenticated local protocol 3 session SHALL carry pushed evidence, managed 
 - **WHEN** the session closes, a peer changes identity or a required channel becomes unusable
 - **THEN** managed forwarding and release authority are withdrawn, with fresh inhibited binding required before reopening
 - **AND** a responsive WebSocket, second owner or stored snapshot cannot replace the session
+
+### Requirement: Inhibited checkout retains the same protection boundary
+
+Both finite checkout trials SHALL require managed standard ALSA, continuous independent physical
+inhibition and no music grant. Only during these trials may Controller and Backend Manager each
+read bounded DSP history independently from frame zero. Neither may command protection, grant
+release, block audio or substitute for the other. Loss of either reader's required evidence SHALL
+stop checkout writes.
+
+#### Scenario: Deferred checkout start
+- **WHEN** DSP has applied Watchdog HOLD and OBSERVE and Watchdog verifies both readers saw
+  the same pristine attempt before DSP signal capture or playback priming
+- **THEN** Backend Manager can execute the Controller-reserved start once, subject to DSP recheck
+  at the trigger, with no additional protection command or opening authority
+
+#### Scenario: Assessment and forwarding are scored separately
+- **WHEN** checkout traces numbered input while held and a separate complete sequence after
+  Watchdog OPEN
+- **THEN** held assessment covers real input through the final guard, including the zero tail
+- **AND** forwarding requires matching converted bytes, accepted prefixes and actual MOTU ring
+  consumption through the last frame, with separate USB delivery proof for system qualification
 
 ### Requirement: Evidence preserves order and interruptions
 
@@ -70,6 +95,11 @@ Every emergency origin SHALL have a durable restrictive record, a direct bounded
 - **THEN** only that owner's contiguous genuinely completed safe work could have extended its emergency deadline before expiry
 - **AND** an emergency origin without a qualified work boundary or independent event-specific protection prevents admission
 
+#### Scenario: Suspected bypass of final assessment or conversion
+- **WHEN** independent evidence cannot exclude unassessed or substituted signal reaching playback
+- **THEN** require strict input withdrawal and independent inhibition immediately, without a
+  Backend write exception or reliance on a healthy status, upstream Stop or DSP response
+
 ### Requirement: Progress deadlines remain independent
 
 Watchdog SHALL expire guarded processing and hardware consumption independently at 30 ms from each original conservative lower bound. Keep conversion, required telemetry and short emergency deadlines separate. Hardware consumption time SHALL NOT serve as the emergency completion clock. Equality expires the prior authority before any successor. No observation, read or receipt SHALL restamp another source.
@@ -80,7 +110,24 @@ Watchdog SHALL expire guarded processing and hardware consumption independently 
 
 ### Requirement: Exact local controls do not authorize system recovery
 
-Only Watchdog SHALL authorize managed HOLD, OBSERVE, OPEN and RESET after its independent checks. Require current session, stream, reset, hold, attempt, fault, control and observation revisions. Distinguish queued from applied or rejected by durable correlated receipts. Enforce caller-supplied absolute validity at application, with current hazards first. No command SHALL release hardware, change user controls, clear Watchdog’s latch or attest cooldown.
+Only Watchdog SHALL issue HOLD, OBSERVE, OPEN and RESET over the authenticated native session.
+Require the current owner, process, graph, stream, backend, reset, hold, attempt, fault, control
+and observation generations. Distinguish queued from applied or rejected by durable correlated
+receipts. Enforce caller-supplied absolute validity at application, with current hazards first. No
+command SHALL release hardware, change user controls, clear Watchdog’s latch or attest cooldown.
+
+#### Scenario: Successful guarded RESET
+- **WHEN** the current Watchdog authorizes RESET for the complete eligible fault set and DSP applies it
+- **THEN** advance reset generation and floor once, preserve compatible powers and remain held
+  through fresh observation until a new valid OPEN
+- **AND** detector readiness, user unmute and the RESET receipt cannot substitute for OPEN
+
+#### Scenario: Incomplete final assessment
+- **WHEN** the outstanding incident cannot be assessed completely
+- **THEN** deny in-place RESET and automatic recovery, preserve known latches and unknowns, and
+  require guarded manual replacement under verified inhibition after excluding unassessed output,
+  settling prior effects and reconciling power history
+- **AND** the replacement starts held without inherited qualification or authority
 
 #### Scenario: Manual request precedes cooling eligibility
 - **WHEN** cooling blocks recovery of an acknowledged incident
@@ -107,7 +154,11 @@ Only Watchdog SHALL authorize managed HOLD, OBSERVE, OPEN and RESET after its in
 
 ### Requirement: Versioned migration fails closed
 
-The pinned v5 schema and tagged WebSocket API SHALL serve ordinary operations and the read-only protocol 3 protection snapshot. No managed mutations, fallback authority or legacy protocol-2 interpretation are permitted there. The matched deployment SHALL migrate graphs, dependencies, ordinary and raw clients and reject incompatible versions, ownership, capabilities, profiles or geometry before release or grant.
+The v5 tagged WebSocket API SHALL preserve configuration, lifecycle, volume, mute and diagnostic
+operations, including a bounded read-only protocol 3 snapshot. Every configuration mutation remains
+subject to managed admission. Reject all WebSocket protection commands, including reset, and
+protocol-2 fallback. The matched deployment SHALL migrate graphs, dependencies and clients and
+reject incompatible versions, ownership, capabilities, profiles or geometry before release or grant.
 
 #### Scenario: Mixed software versions
 - **WHEN** the new DSP is paired with a legacy Watchdog or the new Watchdog sees a legacy or mismatched candidate outside an explicitly selected compatible rollback bundle
@@ -116,6 +167,11 @@ The pinned v5 schema and tagged WebSocket API SHALL serve ordinary operations an
 #### Scenario: Native v5 consumer read
 - **WHEN** a consumer queries ordinary configuration, volume or a protection snapshot
 - **THEN** native v5 tagged commands and replies remain available with explicitly versioned protection data and no managed approval or mutation authority
+
+#### Scenario: Attempted alternate command path
+- **WHEN** a client sends a WebSocket protection operation or tries to clear a latch through
+  configuration, Stop or user controls
+- **THEN** it gains no protection authority, clears no fault and cannot bypass the managed hold
 
 ### Requirement: Paired admission preserves revocation through playback
 
@@ -133,7 +189,18 @@ Before migration the companion owners SHALL demonstrate continuous revocation of
 
 ### Requirement: Qualification and deployment evidence are candidate-specific
 
-Software acceptance SHALL cover device-free detector parity, variable geometry, both ordinary ALSA builds, protected playback, controls and independent evidence on standard ALSA and rejection on threaded builds. Each backend and transport binding SHALL require matched consumer, timing, containment, inhibition, reset, startup and transition evidence. Keep H4/M2, managed-clock and six-rate scopes separate. Retain the prior reproducible bundle independently of detector and integration sources.
+Software acceptance SHALL cover device-free parity, variable geometry, valid managed playback on
+standard ALSA at 44.1 and 48 kHz, and negative controls for forbidden entry and PCM submission.
+Verify algorithms, speaker calibration and routing independently. Each binding and later rate SHALL
+require matched consumer, timing, containment, inhibition, reset, startup and transition evidence.
+Keep H4/M2, managed-clock and six-rate scopes separate. Retain the prior reproducible bundle.
+
+#### Scenario: Positive and negative controls at both initial rates
+- **WHEN** the same managed binding is exercised with healthy audio and with rejected or
+  substituted candidates at each rate
+- **THEN** require actual useful playback of the authorized signal and exclusion of every
+  forbidden offer, with independent checks through the accepted prefixes
+- **AND** a system that stays held throughout cannot pass
 
 #### Scenario: Unit and replay suites pass without target evidence
 - **WHEN** software verification passes but the paired image or reproduced physical timing/kill-chain evidence is absent

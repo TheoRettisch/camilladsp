@@ -8,7 +8,11 @@ Provide a reusable final-sample protection engine that detects harmful audio wit
 
 ### Requirement: Signal-domain engine is independent of deployment
 
-The engine SHALL operate on synthetic, recorded or live samples using effective rate, block length, lanes and configured detector targets. It SHALL require no device, service, physical topology, deployment rate list, PCM format, clock policy, rate adjustment or ALSA geometry. It SHALL validate explicit numerical, resource and real-time limits before processing.
+The engine SHALL operate on synthetic, recorded or live samples using effective rate, block length,
+lanes and configured detector targets. It SHALL require no device, service, physical topology,
+deployment rate list, PCM format, clock policy, rate adjustment or ALSA geometry. Validate explicit
+numerical, resource and real-time limits before processing. Device-free operation SHALL provide
+no executable playback mode or independent runtime reset authority.
 
 #### Scenario: Offline detector operation
 - **WHEN** the same configured sample sequence is evaluated without any audio device or external controller
@@ -106,8 +110,9 @@ load, restart consecutive histories and require fresh observation. Advance reset
 
 ### Requirement: Verified speaker cooling
 
-Only an actual power trip SHALL require every enabled short and long estimate on that speaker to
-be strictly below 60% of its own linear power limit for reset. The trip boundary remains inclusive.
+For a completely assessed incident, only an actual power trip SHALL require every enabled short
+and long estimate on that speaker to be strictly below 60% of its own linear power limit for reset.
+The trip boundary remains inclusive.
 The engine SHALL decay retained powers once per externally verified drive-free interval at normal
 time constants. Unverified gaps and ordinary masking SHALL earn no cooling.
 
@@ -147,7 +152,8 @@ The engine SHALL expose a zero-credit baseline, context, attempt and observation
 
 #### Scenario: Detector-ready does not authorize activation
 - **WHEN** the local detector window becomes complete
-- **THEN** readiness is reported as a local fact and no external hold, amplifier permission or controller content grant is automatically released
+- **THEN** readiness is a local fact and grants no digital opening, PCM authorization,
+  amplifier permission or Controller content grant
 
 ### Requirement: Pre-release assessment retains all vetoes
 
