@@ -414,7 +414,7 @@ supersedes those two caller gaps only.
 
 19 December 2026 · [Workstream B](../../../../CamillaWatchdog/openspec/deferred/native-protection-integration-planning/phase-1/integrated-playback.md#b-managed-dsp-admission)
 · [Inputs](phase-1-b/retirement.sha256) · [Receiver and crash rows](phase-1-b/capture/retirement.ndjson.xz)
-· [Private replay changes](phase-1-b/retirement.patch)
+· [Historical patch](phase-1-b/retirement.patch) · [Correction](#corrected-retirement-before-reconstruction)
 
 **4.1 remains open. Activation is disabled.** Both rates passed the file boundary and conditional
 device-free recovery checks. Closure, last effect and inhibition were injected. Keep strict
@@ -509,9 +509,9 @@ observations are scripted. No actual PCM call, native peer authentication or har
   Inflight (+10.200) and accepted (+10.350) meet ordering alone. The DSP cannot stop a private
   pre-notice dispatch or certify eligibility. A owns the real writer comparison. No transfer
   of the guest round 112 or 64-frame observation.
-* On destination 14, demand 12, aggregate [256,512) maps to X revision 13 [256,512) for
-  Manager and [0,256) for Python. Full debits 256. Prefix17 debits [256,273) once and cancels
-  [273,512), corresponding to music [256,273) or [0,17). Neither cancellation nor possible
+* This script incorrectly mapped aggregate [256,512) to Manager music [256,512) and the first
+  17 to [256,273). See the [corrected mapping](#corrected-input-and-decisions). Python used
+  [0,256) and [0,17). Full debits 256. Prefix17 cancels 239. Neither cancellation nor possible
   capture proves playback. Unknown has no reliable acceptance or return at +11 ms. Quarantine
   the whole offer, including in its no-death twin. The separate stall end is +18 ms.
   The healthy mock checks all PCM bytes outside the marked samples and allows one PCM unit
@@ -721,3 +721,168 @@ CAMILLADSP_BIN="$PWD/target/debug/camilladsp" python3 -m pytest -q \
 cargo test --lib protection::tests::graph_
 cargo test --lib managed_config_commands_edit_only_the_acknowledged_graph
 ```
+
+## Corrected retirement before reconstruction
+
+19 December 2026 · [Central decision](../../../../CamillaWatchdog/openspec/changes/native-integration-decisions.md#retirement-before-reconstruction-after-an-uncertain-loopback-write)
+· [Lifetime](../../../../CamillaWatchdog/openspec/changes/native-integration-decisions.md#camilladsp-lifetime-during-retirement)
+· [Results and remaining work](phase-1-b/disposal.json) · [Decision rows](phase-1-b/capture/disposal.ndjson.xz)
+· [Host times](phase-1-b/capture/disposal-host.ndjson)
+
+### Central return
+
+**B · Keep Stop and reopen as the preferred isolated-write candidate.** On protected v5
+`88992a5` at 44,100 and 48,000 Hz, a private DSP disposed of a backpressured pipeline under
+assumed continuous inhibition with teardown authority alone. v5 Stop could return with processing
+and two filter workers alive. Keeping the processing handle, joining it and checking pool exit
+closed this gap in the cooperating fixture. A stall required process replacement. After death,
+the observer proved private destruction by reaping its child. No DSP completion was inferred.
+Separate Controller approval preceded held construction. Both rates preserved heat and restrictions,
+earned fresh credit from zero and produced clean first blocks. Manager loss requires a fresh DSP
+and complete graph reconstruction. Independent inhibition and external disposal remain unproved.
+Keep WP1 and DSP 2.6 blocked. No live integration, protocol freeze or deployment approval.
+
+### Corrected input and decisions
+
+This supersedes the [earlier mapping and cleanup order](#signal-history-and-owner-loss) for this
+comparison. Keep the historical rows and their failures. DSP HEAD and the initial clean tree
+matched `88992a5f2bcef484f26a6a4908acf7aedb61193a`. Backend stayed at `09d721b`. Watchdog advanced
+from the earlier `8a69403` to `4fd1bfa` with working edits. The [input hashes](phase-1-b/disposal.sha256)
+pin both read-only Backend files and the probe. The [return](phase-1-b/disposal.json) identifies
+the central working documents used here.
+
+The [driver](phase-1-b/disposal.py) joins the observed final offer, dispatch, result, inspection,
+owner registration, exit and retirement events to observations on `case`, `variant`, `rate_hz`,
+`attempt`, `outcome`, `retirement` and `control`. Select `fixture == "backend"` for exactly one
+row per original key. Additional fixtures fork a healthy trace and retain its original columns.
+The fixture name distinguishes their injected faults. No sibling code runs.
+
+| Inflight prefix17, X revision 13 | Aggregate | Manager music | Python music |
+|---|---|---|---|
+| Authorized offer | [256,512) | [128,384) | [0,256) |
+| Charged once | [256,273) | [128,145) | [0,17) |
+| Remaining, cancelled on loss | [273,512) | [145,384) | [17,256) |
+
+Manager had 128 frames of leading silence. Retain possible capture across **all [256,512)**.
+No retry, inferred consumption or opening credit for the lost owner. Unknown results, including
+their controls, retain the outstanding call and quarantine the whole offer. Authorization, dispatch,
+private loss, scripted acceptance, return and mock fault remain at +10, +10.1, +10.2, +10.3,
++10.4 and +10.5 ms on the known-return loss branches. The mock fault gives no physical shutdown time.
+
+At **each rate** the 16 Backend rows give six useful healthy controls, four blocked losses
+(two prefix17, two full), four quarantines and two conditionally clean prefix17 losses. All
+withdrawals in the probe fence signal before old input assessment and without waiting for cleanup.
+Backend's injected +15 ms reconstruction cannot supply disposal timing. Even `cleared` lacks
+independent bounds. Its successful DSP trial uses the following **separate scripted comparison**.
+The common origin is 1,000,000,000 ns on b1/n1. No cross-fixture timing margin follows.
+
+| Offset in ms | Decision or observation |
+|---|---|
+| +12 | Controller permits teardown only under supplied Watchdog HOLD and inhibition. |
+| [+13,+14] | Clear 17 partial frames early. Inject the 239 remaining frames afterwards. The early flush earns no credit. |
+| [+16,+17] | Supplied last possible old input effect. Settle the call and exclude further access. |
+| [+18,+19] | Repeat private disposal after exclusion. Keep either the live report or independent destruction proof. |
+| [+19,+20] | Separately supplied disposal of external buffers and pending effects. |
+| +21, +22 | Check all retirement facts, then separately authorize the bound successor under HOLD. |
+
+Each teardown binds the original graph, boot, operation, registered owners, rate, destination,
+demand, call and samples. The latest effect must be strictly earlier than **both** lower
+disposal bounds. Unknown, equal, overlapping, upper-only, premature and future intervals failed.
+So did surviving access, pending work, missing history, residual output, incomplete worker or
+command retirement, lost protection, wrong identities and missing or crossed authorizations.
+The driver models Controller and Watchdog decisions. Identity digests correlate records within
+a trial. They confer no native authority.
+
+### What the private DSP exercised
+
+The [patch](phase-1-b/disposal.patch) injects memory devices into the v5 supervisor. The
+[probe](phase-1-b/disposal.rs) uses managed admission for a 4 → 24, 256-frame, f64 standard ALSA
+graph, the four-party barrier, real RT channels, upstream processing, faders, mixer, parallel
+FftConv, detector and S32_LE and S24_3_LE conversions. The private owner evaluates the validated
+guard at the processing output before conversion. The graph adds short and long power on both
+tweeters to the parity peak and frozen policies. Its direct lanes preserve exact input. Delayed
+copies on lanes 4 and 5 expose retained history. This exercises a diagnostic graph with no
+resampler. No device opens, installed guard, live PCM writer, kernel buffer or hardware claim.
+
+- Retaining convolution returned exactly 17 and separately 239 original frames after 1,024 frames
+  for both mappings. Retaining the refilled partial fed all 239 frames into the next candidate.
+  In the first full Python control a direct FFT path gave 3 instead of 4 for S32 value 1,024 at
+  frame 24. Separating delayed copies from the direct path keeps the exact byte oracle.
+- Four acknowledged stress copies fill the waiting playback handoff, one playback queue slot,
+  processing and one capture slot. They represent possible private stores of one offer. The
+  driver never issues four writes. Closing the handoff discards pending chunks through EOS.
+  Stop drops assembly, conversion scratch and 18,432 pending bytes including a nonzero diagnostic.
+  Reopening allocates fresh per-run state. v5's zeroed recycling stash remains process-wide.
+  Every new candidate was checked on all 24 lanes before masking through the decisive block.
+- The observer saw capture, processing, playback and two Rayon workers. After EOS, parking
+  processing before dropping the graph let the detached control return with all three processing
+  workers alive and the config receiver still reachable. The joined variant timed out without
+  a report. On cooperative Stop all three handles joined, the pool disappeared from the private
+  process and old capture, config and callback sends failed. Stale OBSERVE, OPEN, foreign owner
+  and duplicate construction also failed. The one-second host timeout bounds the observer wait.
+  A production join alone cannot bound shutdown.
+- The DSP publishes its last completed snapshot into a parent-retained memfd. The parent seals
+  it before further fault injection. No later assessment occurs on a restoring branch. The live
+  report reaches the parent before any planned exit. SIGKILL before the report and the parked
+  timeout each required independent wait status and task disappearance. Missing or foreign proof
+  and a fabricated report failed. A stale boundary failed the actual restore check. This covers
+  a complete checkpoint of private process state. Atomic live publication, the final boundary
+  through a racing assessment and external device exclusion still need independent proof.
+- Same-process installation and fresh-process restoration kept all four nonzero absolute power
+  bit patterns, reset generation and recorded members. No cooling was taken for a gap. Peak,
+  short and long trips survived live turnover and death. The supervisor retains unresolved
+  vetoes separately from the detector's restarted observation window. These trials and the
+  independent Watchdog veto stayed held. No RESET was issued.
+- A separate held construction starts with no observation. Only fresh OBSERVE advances the
+  scripted attempt from 8 to 9. The baseline earns zero. After 88,320 / 96,000 new frames the
+  PRE_RELEASE opening converted to 18,432 zero bytes. The next NORMAL block matched every
+  expected byte after supplied release and a fresh grant. Only the isolated write with surviving
+  services, live intent and verified position allowed a simulated skip to source 384. Lost
+  intent, uncertain mapping, replacement, two prior returns or ten-second equality denied it.
+  Manager and Python loss both use fresh DSP processes and new Play in this comparison. Python
+  also changes Watchdog pair. The Backend successor samples are taken from destination 15.
+  The crash traces do not exercise retention of a surviving Manager after Python loss.
+
+| Isolated full exposure, unpaced debug host | 44,100 Hz | 48,000 Hz |
+|---|---:|---:|
+| Teardown request through retirement checks | 0.987 ms | 2.679 ms |
+| Construction request through held start | 2.966 ms | 3.859 ms |
+| Construction through first fresh signal | 306.493 ms | 330.436 ms |
+
+Single observations include host control and serialization. Audio advances faster than real time.
+The 18 elapsed rows also include replacement, stall and held cases. They cannot establish
+a deployment deadline, amplifier settling time or the scripted intervals above.
+
+### Remaining work and reproduction
+
+Keep the supervisor join small. Still require bounded cancellation through real device waits,
+pool exit, generation fencing of shared status and callbacks, authenticated commands, durable
+history and actual standard ALSA disposal through reopen. No per-filter resets. Use a fresh
+process on failed teardown, integrity loss or pervasive upstream changes. Hold until all
+independent vetoes are reconciled. Backend owes writer settlement, access exclusion, source
+and last-effect evidence. Watchdog owes uninterrupted shutdown proof, final history custody,
+owner replacement and release checks. Buildroot owes process and descriptor exclusion, external
+buffer bounds and target timing. Controller must coordinate both decisions and complete graph,
+optical and Play recovery. Tasks 4.1 and 4.5 remain open. No production or threaded ALSA changes.
+
+From the DSP root on Linux x86_64 with Rust/Cargo 1.97.1, cached crates, Python 3.14.4, GNU
+patch, sed, tar and xz, run the [replay](phase-1-b/disposal.sh). It restores the archived
+lockfile, applies private snapshot serialization and lifecycle instrumentation only in a fresh
+export, runs strict probe Clippy and compares all 58 deterministic rows byte for byte.
+
+~~~bash
+p=openspec/changes/rebuild-protection-integration/phase-1-b
+bash "$p/disposal.sh"
+xz -dc "$p/capture/disposal.ndjson.xz" | python3 -c '
+import json, sys
+for row in map(json.loads, sys.stdin):
+    if row["fixture"] == "backend" and row["outcome"] == "prefix17":
+        print(row["case"], row["rate_hz"], row["retirement"], row["control"], row["result"])'
+~~~
+
+The fresh export reproduced all rows. Checkout formatting, all-target all-feature Clippy,
+check, strict Clippy, schema and generated WebSocket checks passed. Default, PipeWire and
+debug with secure WebSocket each passed 364 engine and 48 schema tests. Each excluded
+`graph_installation_rechecks_transport_and_the_retired_prefix` because it opens the ALSA
+null PCM. f32 passed 361 and 48 plus strict Clippy. Both threaded graph rejection tests passed.
+Strict OpenSpec and diff checks passed. No live or non-host verification.

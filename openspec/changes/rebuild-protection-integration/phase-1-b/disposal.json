@@ -1,0 +1,45 @@
+{
+  "dsp": "88992a5f2bcef484f26a6a4908acf7aedb61193a",
+  "backend": "09d721badd5ef3d75439fbbb2bd4470ad368728d",
+  "watchdog_head": "4fd1bfac53c1e9bc605d3040f2ebd793e5f74b24",
+  "watchdog_working_files_sha256": {
+    "native-integration-decisions.md": "8a5536162e95e8decf350cba68a49de375771a1c9bf05e5956665747ab291f0b",
+    "native-wp0-replays.md": "0545894647e8d208b9077601cd8fe554c09831c7a875269a66ceb12da3013cde",
+    "phase-1-integrated-playback-2026-12-19/README.md": "c01751392abd315d26f122959d252a209d545b3525c1a21aa8717d42cddb0d0d"
+  },
+  "rows": "capture/disposal.ndjson.xz",
+  "elapsed_host_ns": "capture/disposal-host.ndjson",
+  "join": ["case", "variant", "rate_hz", "attempt", "outcome", "retirement", "control"],
+  "backend_fixture": "backend",
+  "fork_key": "fixture",
+  "rates_hz": [44100, 48000],
+  "per_rate": {
+    "backend": {"healthy": 6, "blocked": 4, "quarantined": 4, "clean": 2},
+    "diagnostics": {
+      "old-samples-detected": 5,
+      "clean": 4,
+      "held-veto": 3,
+      "stop-returned-with-processing-alive": 1
+    }
+  },
+  "scope": "Private host processes with memory endpoints. Only standard ALSA graphs admitted.",
+  "conditional": [
+    "Continuous inhibition, exclusivity, effect and disposal bounds, external buffers and retired authority",
+    "Complete final assessment boundary, surviving protection, owner reconciliation and release conditions",
+    "Scripted Controller, Watchdog, content grant, restart limits and next source position"
+  ],
+  "upstream_work_remaining": [
+    "Keep and join the processing handle before Inactive. Bound cancellation and establish pool exit.",
+    "Fence old commands, status, callbacks and buffered PCM through real standard ALSA Stop and reopen.",
+    "Bind the admitted guard, final conversion, exposure history and worker result to the installed generation."
+  ],
+  "evidence_required": {
+    "Backend": "Settle the exact call once, fence every writer and reconcile possible exposure, last effect, source position and fresh grant.",
+    "Watchdog": "Prove independent shutdown, continuous inhibition, retained complete history and vetoes, replacement authority, full qualification and release.",
+    "Buildroot": "Prove exclusive process and descriptor retirement, external buffer disposal intervals, device closure, absence of stale workers and installed timing.",
+    "Controller": "Bind separate cleanup and construction decisions to one operation. Enforce full reconstruction on Manager loss and all Play and optical rules."
+  },
+  "live_pcm": false,
+  "hardware_credit": false,
+  "production_approval": false
+}

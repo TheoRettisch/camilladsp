@@ -1,0 +1,10 @@
+d314f19364b54a446e8da4f4c438ef14b23c580339de8de98142fc766fceeff0  ../CarmillaBackend/docs/b-p1a-integrated/events.jsonl.gz
+e84e62e2b3dbd7b0db6c0424ec41a523fafc6dd72197133eac6eb5ebcd45541a  ../CarmillaBackend/docs/b-p1a-integrated/observations.jsonl
+81aacd53134246b8a179eb74d50a8e9bd12886780d13493bec4596bfd8598ecd  openspec/changes/rebuild-protection-integration/phase-1-b/originals.tar.xz
+be306a144bac74d8194903ec495703ae9fe130c6257b66cc650c1448d28dd9c3  openspec/changes/rebuild-protection-integration/phase-1-b/disposal.patch
+6dc3c095d47f0eead395599e4bc786ef38a5b003bd040322715d288a0964fe29  openspec/changes/rebuild-protection-integration/phase-1-b/disposal.py
+22782bd0c5f8597ed46fd968ee540a5ca61df7925d572fe0bff0765e0b150591  openspec/changes/rebuild-protection-integration/phase-1-b/disposal.rs
+12750fc89da4c8aa83df95dcdccaf5cfe5b538e8bbacb8e2192b5d8b114793e5  openspec/changes/rebuild-protection-integration/phase-1-b/disposal.sh
+99d8cdea8ca3db635a6194691368ceb6ea14926583ef7901c92672d5bc10683a  openspec/changes/rebuild-protection-integration/phase-1-b/capture/disposal.ndjson.xz
+5cf776626301d6131ddb0b86c29c7f4c0c963bb8c7a0281f92d175efb87a14ad  openspec/changes/rebuild-protection-integration/phase-1-b/capture/disposal-host.ndjson
+14e13c95355a965f6ed034471eeb3a33fa7cf005feb7f26859f70754c4c6c312  openspec/changes/rebuild-protection-integration/phase-1-b/disposal.json

@@ -1,0 +1,73 @@
+--- a/src/engine_pipeline.rs
++++ b/src/engine_pipeline.rs
+@@ -33,7 +33,8 @@
+     /// commands (set speed, exit) to the capture thread.
+-    tx_command_cap: crossbeam_channel::Sender<CommandMessage>,
++    pub(crate) tx_command_cap: crossbeam_channel::Sender<CommandMessage>,
+     /// config updates to the processing thread, with the coefficients they need.
+-    tx_pipeconf: crossbeam_channel::Sender<processing::PipelineConfig>,
++    pub(crate) tx_pipeconf: crossbeam_channel::Sender<processing::PipelineConfig>,
+     /// 4-way startup barrier (capture, playback, processing, supervisor).
+     barrier: Arc<Barrier>,
++    proc_handle: thread::JoinHandle<()>,
+     pb_handle: Box<thread::JoinHandle<()>>,
+@@ -85,2 +86,6 @@
+         self.cap_handle.join().unwrap();
++        // Negative control reproduces the detached v5 processing thread.
++        if std::env::var_os("DETACH_PROCESSING").is_none() {
++            self.proc_handle.join().unwrap();
++        }
+         crate::set_capture_state(&self.capture_status, ProcessingState::Inactive);
+@@ -140,2 +145,17 @@
+ ) -> (EnginePipeline, crossbeam_channel::Receiver<StatusMessage>) {
++    start_with_devices(
++        active_config,
++        status_structs,
++        audiodevice::new_capture_device(active_config.devices.clone()),
++        audiodevice::new_playback_device(active_config.devices.clone()),
++    )
++}
++
++// Disposable export only. Keep the supervisor, RT channels and barrier.
++pub(crate) fn start_with_devices(
++    active_config: &config::Configuration,
++    status_structs: &StatusStructs,
++    mut capture_dev: Box<dyn audiodevice::CaptureDevice>,
++    mut playback_dev: Box<dyn audiodevice::PlaybackDevice>,
++) -> (EnginePipeline, crossbeam_channel::Receiver<StatusMessage>) {
+     // Before any audio thread exists, so that none of them has to allocate.
+@@ -156,3 +176,3 @@
+     // Processing thread
+-    processing::run_processing(
++    let proc_handle = processing::run_processing(
+         active_config.clone(),
+@@ -166,3 +186,2 @@
+     // Playback thread
+-    let mut playback_dev = audiodevice::new_playback_device(active_config.devices.clone());
+     let pb_handle = playback_dev
+@@ -186,3 +205,2 @@
+     // Capture thread
+-    let mut capture_dev = audiodevice::new_capture_device(active_config.devices.clone());
+     let cap_handle = capture_dev
+@@ -202,2 +220,3 @@
+         barrier,
++        proc_handle,
+         pb_handle,
+--- a/src/processing.rs
++++ b/src/processing.rs
+@@ -222,2 +222,8 @@
+     }
++    // Controlled failure after forwarding EOS, before pipeline destruction.
++    if std::env::var_os("PARK_PROCESSING").is_some() {
++        loop {
++            thread::park();
++        }
++    }
+     processing_params.set_processing_load(0.0);
+--- a/src/config/graph.rs
++++ b/src/config/graph.rs
+@@ -58,3 +58,3 @@
+     binding: Binding,
+-    plan: Plan,
++    pub(crate) plan: Plan,
+ }
