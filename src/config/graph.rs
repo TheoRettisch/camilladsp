@@ -1,11 +1,11 @@
 //! Offline graph preparation. No path from this model starts a pipeline or opens a device.
-use super::PlaybackDevice;
+use super::{ConfigChange, PlaybackDevice, config_diff};
 use crate::{
     Res,
-    protection::{CalibrationId, Geometry, Plan},
+    protection::{CalibrationId, Context, Geometry, Parameters, Plan, SignalEngine},
 };
 use camilladsp_schema::filters::fftconv::ImpulseCache;
-pub use camilladsp_schema::protection::{Graph, Mode};
+pub use camilladsp_schema::protection::Graph;
 use serde_json::Value;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -32,104 +32,161 @@ pub struct Retirement {
     pub inhibited: bool,
 }
 
-/// A validated candidate. The original guard reference remains in the pipeline.
-/// There is deliberately no conversion to an executable configuration.
-pub struct Preview {
-    graph: Graph,
-    impulses: ImpulseCache,
-    plan: Option<Plan>,
-    id: GraphId,
-    stopped: bool,
+impl Retirement {
+    fn verify(self, current: GraphId) -> Res<()> {
+        if self.id != current
+            || !self.output_retired
+            || !self.commands_retired
+            || !self.evidence_retired
+            || !self.inhibited
+        {
+            return Err("Incomplete retirement under inhibition".into());
+        }
+        Ok(())
+    }
 }
 
-impl Preview {
-    pub fn prepare(
+struct Binding {
+    graph: Graph,
+    impulses: ImpulseCache,
+    id: GraphId,
+}
+
+impl Binding {
+    fn admit(
         mut graph: Graph,
         filename: Option<&str>,
         calibration: CalibrationId,
-    ) -> Res<Self> {
-        let impulses = graph.validate(filename)?;
+        required: &Parameters,
+    ) -> Res<(Self, Plan)> {
+        let (impulses, parameters) = graph.validate_managed(filename, required)?;
         let devices = &graph.config.devices;
-        let plan = if let Some(guard) = &graph.protection {
-            if !matches!(devices.playback, PlaybackDevice::Alsa { .. })
-                || !cfg!(all(target_os = "linux", not(feature = "threaded-alsa")))
-            {
-                return Err("Protected playback requires standard ALSA".into());
-            }
-            if cfg!(camillafloat_f32) {
-                return Err("Protected graphs require f64 samples".into());
-            }
-            let geometry = Geometry {
-                rate: devices.samplerate(),
-                block: devices.chunksize(),
-                lanes: devices.playback.channels(),
-            };
-            Some(Plan::compile(
-                guard.parameters.clone(),
-                geometry,
-                calibration,
-            )?)
-        } else {
-            None
+        if !matches!(devices.playback, PlaybackDevice::Alsa { .. })
+            || !cfg!(all(target_os = "linux", not(feature = "threaded-alsa")))
+        {
+            return Err("Protected playback requires standard ALSA".into());
+        }
+        if cfg!(camillafloat_f32) {
+            return Err("Protected graphs require f64 samples".into());
+        }
+        let geometry = Geometry {
+            rate: devices.samplerate(),
+            block: devices.chunksize(),
+            lanes: devices.playback.channels(),
         };
-        Ok(Self {
-            graph,
-            impulses,
+        let plan = Plan::compile(parameters, geometry, calibration)?;
+        Ok((
+            Self {
+                graph,
+                impulses,
+                id: GraphId::new()?,
+            },
             plan,
-            id: GraphId::new()?,
-            stopped: false,
+        ))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    Held,
+    Stopped,
+}
+
+/// The guard stays in the pipeline. No opening operation or executable configuration
+/// is available from the preview, even if the detector has completed observation.
+pub struct Preview<'a> {
+    binding: Binding,
+    detector: SignalEngine,
+    required: &'a Parameters,
+    state: State,
+}
+
+impl<'a> Preview<'a> {
+    /// Supply the required coverage independently of the editable document.
+    pub fn prepare(
+        graph: Graph,
+        filename: Option<&str>,
+        calibration: CalibrationId,
+        required: &'a Parameters,
+    ) -> Res<Self> {
+        let (binding, plan) = Binding::admit(graph, filename, calibration, required)?;
+        Ok(Self {
+            binding,
+            detector: SignalEngine::new(plan, Context::PreRelease),
+            required,
+            state: State::Held,
         })
     }
 
     pub fn id(&self) -> GraphId {
-        self.id
+        self.binding.id
     }
 
-    pub fn mode(&self) -> Option<Mode> {
-        self.graph.protection.as_ref().map(|g| g.mode())
+    pub fn state(&self) -> State {
+        self.state
     }
 
-    pub fn plan(&self) -> Option<&Plan> {
-        self.plan.as_ref()
+    pub fn graph(&self) -> &Graph {
+        &self.binding.graph
+    }
+
+    pub fn plan(&self) -> &Plan {
+        self.detector.plan()
     }
 
     pub fn impulses(&self) -> &ImpulseCache {
-        &self.impulses
+        &self.binding.impulses
     }
 
-    /// Check the entire replacement even when v5 would classify it as a device restart.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn detector(&mut self) -> &mut SignalEngine {
+        &mut self.detector
+    }
+
+    /// Check the entire replacement before changing the binding or detector.
+    /// A device change requires retirement even without an explicit Stop.
     pub fn reload(
         &mut self,
         graph: Graph,
         filename: Option<&str>,
         calibration: CalibrationId,
+        retired: Option<Retirement>,
     ) -> Res<()> {
-        if self.stopped {
-            return Err("Stop requires verified retirement before replacement".into());
+        if self.state == State::Stopped {
+            return Err("Stop requires a fresh run".into());
         }
-        let next = Self::prepare(graph, filename, calibration)?;
-        if let Some(current) = &self.plan {
-            let Some(replacement) = &next.plan else {
-                return Err("Cannot remove the final guard".into());
-            };
-            if self.mode() == Some(Mode::Managed) && next.mode() != Some(Mode::Managed) {
-                return Err("Cannot remove managed hold".into());
+        let (next, plan) = Binding::admit(graph, filename, calibration, self.required)?;
+        if let Some(proof) = retired {
+            proof.verify(self.id())?;
+            self.detector.install_after_retirement(plan)?;
+        } else {
+            if matches!(
+                config_diff(&self.binding.graph.config, &next.graph.config),
+                ConfigChange::Devices
+            ) {
+                return Err("Device restart requires retirement".into());
             }
-            if !current.same_binding(replacement) {
-                return Err(
-                    "Changed coverage or incompatible detector history requires retirement".into(),
-                );
+            // An unchanged detector plan can still accompany different gains or filters.
+            let attempt = self.detector.observation().attempt();
+            self.detector.replace(plan)?;
+            if self.detector.observation().attempt() == attempt {
+                self.detector.begin(Context::PreRelease);
             }
         }
-        *self = next;
+        self.binding = next;
         Ok(())
     }
 
     /// Apply v5 merge semantics to the last accepted document only.
-    pub fn patch(&mut self, patch: &Value, calibration: CalibrationId) -> Res<()> {
-        let mut value = serde_json::to_value(&self.graph)?;
+    pub fn patch(
+        &mut self,
+        patch: &Value,
+        calibration: CalibrationId,
+        retired: Option<Retirement>,
+    ) -> Res<()> {
+        let mut value = serde_json::to_value(&self.binding.graph)?;
         json_patch::merge(&mut value, patch);
-        self.reload(serde_json::from_value(value)?, None, calibration)
+        self.reload(serde_json::from_value(value)?, None, calibration, retired)
     }
 
     /// Replacing a whole object by pointer can omit a field that a merge would retain.
@@ -138,14 +195,24 @@ impl Preview {
         pointer: &str,
         value: Value,
         calibration: CalibrationId,
+        retired: Option<Retirement>,
     ) -> Res<()> {
-        let mut doc = serde_json::to_value(&self.graph)?;
+        let mut doc = serde_json::to_value(&self.binding.graph)?;
         *doc.pointer_mut(pointer).ok_or("Unknown graph path")? = value;
-        self.reload(serde_json::from_value(doc)?, None, calibration)
+        self.reload(serde_json::from_value(doc)?, None, calibration, retired)
     }
 
     pub fn stop(&mut self) {
-        self.stopped = true;
+        if self.state == State::Held {
+            self.detector.interrupt();
+            self.state = State::Stopped;
+        }
+    }
+
+    /// Recheck the installed graph and current overrides on recovery.
+    pub fn recover(&mut self, retired: Retirement, calibration: CalibrationId) -> Res<()> {
+        self.stop();
+        self.restart(retired, self.binding.graph.clone(), None, calibration)
     }
 
     /// Simulate a separately configured run. Stop alone cannot release the old binding.
@@ -156,16 +223,14 @@ impl Preview {
         filename: Option<&str>,
         calibration: CalibrationId,
     ) -> Res<()> {
-        if !self.stopped
-            || retired.id != self.id
-            || !retired.output_retired
-            || !retired.commands_retired
-            || !retired.evidence_retired
-            || (self.mode() == Some(Mode::Managed) && !retired.inhibited)
-        {
-            return Err("Missing explicit Stop or incomplete retirement".into());
+        if self.state != State::Stopped {
+            return Err("Missing explicit Stop".into());
         }
-        *self = Self::prepare(graph, filename, calibration)?;
+        retired.verify(self.id())?;
+        let (next, plan) = Binding::admit(graph, filename, calibration, self.required)?;
+        self.detector.install_after_retirement(plan)?;
+        self.binding = next;
+        self.state = State::Held;
         Ok(())
     }
 }

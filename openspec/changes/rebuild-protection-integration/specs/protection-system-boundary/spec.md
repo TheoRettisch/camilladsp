@@ -97,8 +97,31 @@ Every emergency origin SHALL have a durable restrictive record, a direct bounded
 
 #### Scenario: Suspected bypass of final assessment or conversion
 - **WHEN** independent evidence cannot exclude unassessed or substituted signal reaching playback
-- **THEN** require strict input withdrawal and independent inhibition immediately, without a
-  Backend write exception or reliance on a healthy status, upstream Stop or DSP response
+- **THEN** immediately withdraw both inputs, contain digitally and start independent Watchdog
+  shutdown without relying on a healthy status, upstream Stop or DSP response
+- **AND** allow no DSP signal to MOTU without complete assessment, verified conversion and
+  final authorization of the exact immutable PCM
+- **AND** forbid new Backend commitments from the original loss even without notice. Cancel
+  avoidable work. During established qualified playback provisional C4c permits only one
+  unavoidable immutable aggregate Loopback write finally authorized strictly before loss,
+  with independently verified timely Watchdog shutdown
+- **AND** retain the [aggregate frame ceilings](../../design.md#backend-input-on-suspected-dsp-bypass),
+  earlier deadlines and independent vetoes including optical D4. Score the provisional 1 ms from
+  final authorization through known local PCM return including suspension. A miss fails timing
+  but alone does not bar unavoidable completion of that same write
+- **AND** grant no retry, renewal or qualification credit. Reconcile the accepted prefix once,
+  quarantine unknown effects and exclude residual audio and dependent state under inhibition
+  before requalification
+
+#### Scenario: REV01 combined failure after valid commitment
+- **WHEN** both independently qualified layers actually fail after that valid commitment on
+  REV01, with lost DSP protection and neither shutdown mechanism able to disable the amplifiers
+- **THEN** accept possible speaker damage only for this combination. At most the same unavoidable
+  Loopback write may complete under the same limits. Grant neither layer protection credit
+- **AND** continue both shutdown attempts. Failed shutdown is fatal and blocks release pending
+  resolution, verified off, fresh proof and full qualification
+- **AND** retain strict exclusion for missing qualification, invalid or uncertain commitment,
+  earlier hidden loss or missing shutdown proof outside this case. Preserve optical D4 independently
 
 ### Requirement: Progress deadlines remain independent
 

@@ -1796,24 +1796,35 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn graph_admission_binds_final_geometry_and_build_only_for_protection() {
-        use crate::config::graph::{Mode, Preview};
-        let prepare =
-            |doc| Preview::prepare(serde_json::from_value(doc).unwrap(), None, CALIBRATION);
+    fn graph_admission_requires_managed_coverage_and_standard_alsa() {
+        use crate::config::graph::{Graph, Preview, State};
+
+        let required = parameters(false);
+        let prepare = |doc| {
+            let graph: Graph = serde_json::from_value(doc).unwrap();
+            Preview::prepare(graph, None, CALIBRATION, &required)
+        };
         for rate in [44100, 48000] {
-            let (mut ordinary, mut protected) = graph_documents(rate);
-            assert!(prepare(ordinary.clone()).unwrap().plan().is_none());
-            for mode in [Some(Mode::Managed), None] {
-                protected["protection"]["mode"] = json!(mode);
-                let result = prepare(protected.clone());
+            let (ordinary, managed) = graph_documents(rate);
+            // File-style YAML and standby JSON must both reach admission after parsing.
+            let yaml = yaml_serde::to_string(&managed).unwrap();
+            let graph = yaml_serde::from_str(&yaml).unwrap();
+            for result in [
+                Preview::prepare(graph, Some("startup.yml"), CALIBRATION, &required),
+                prepare(managed.clone()),
+            ] {
                 if cfg!(feature = "threaded-alsa") {
                     assert!(result.err().unwrap().to_string().contains("standard ALSA"));
                 } else if cfg!(camillafloat_f32) {
                     assert!(result.err().unwrap().to_string().contains("f64"));
                 } else {
-                    let preview = result.unwrap();
-                    assert_eq!(preview.mode(), mode.or(Some(Mode::SignalOnly)));
-                    let plan = preview.plan().unwrap();
+                    let mut preview = result.unwrap();
+                    assert_eq!(preview.state(), State::Held);
+                    assert_eq!(
+                        preview.detector().observation().context(),
+                        Context::PreRelease
+                    );
+                    let plan = preview.plan();
                     assert_eq!(plan.geometry(), Geometry { rate, ..GEOMETRY });
                     assert_eq!(plan.revision(), Revision::Corrected);
                     assert_eq!(
@@ -1822,17 +1833,39 @@ mod tests {
                     );
                 }
             }
-            let stdout = json!({"type":"Stdout","channels":24,"format":"S16_LE"});
-            ordinary["devices"]["playback"] = stdout.clone();
-            protected["devices"]["playback"] = stdout;
-            assert!(prepare(ordinary).is_ok());
-            assert!(
-                prepare(protected)
-                    .err()
-                    .unwrap()
-                    .to_string()
-                    .contains("standard ALSA")
-            );
+
+            let mut absent = ordinary.clone();
+            absent["protection"] = Value::Null;
+            let mut omitted = managed.clone();
+            omitted["protection"]
+                .as_object_mut()
+                .unwrap()
+                .remove("mode");
+            let mut missing = managed.clone();
+            missing["protection"]["parameters"]["policies"]["hf_peak"]["targets"] = json!(["tw_l"]);
+            let mut remapped = managed.clone();
+            remapped["protection"]["parameters"]["signals"]["high_r"]["lane"] = json!(23);
+            for (doc, reason) in [
+                (ordinary, "Missing required final guard"),
+                (absent, "Missing required final guard"),
+                (omitted, "explicit Managed"),
+                (missing, "coverage"),
+                (remapped, "speaker mapping"),
+            ] {
+                let err = prepare(doc).err().unwrap();
+                assert!(err.to_string().contains(reason), "{err}");
+            }
+            for mode in [Value::Null, json!("SignalOnly")] {
+                let mut doc = managed.clone();
+                doc["protection"]["mode"] = mode;
+                let err = prepare(doc).err().unwrap();
+                assert!(err.to_string().contains("explicit Managed"), "{err}");
+            }
+            let mut stdout = managed;
+            stdout["devices"]["playback"] =
+                json!({"type":"Stdout","channels":24,"format":"S16_LE"});
+            let err = prepare(stdout).err().unwrap();
+            assert!(err.to_string().contains("standard ALSA"), "{err}");
         }
         if !cfg!(any(feature = "threaded-alsa", camillafloat_f32)) {
             let (_, mut doc) = graph_documents(32000);
@@ -1844,7 +1877,7 @@ mod tests {
             doc["protection"]["channels"] = json!(5);
             let preview = prepare(doc).unwrap();
             assert_eq!(
-                preview.plan().unwrap().geometry(),
+                preview.plan().geometry(),
                 Geometry {
                     rate: 32000,
                     block: 128,
@@ -1860,33 +1893,105 @@ mod tests {
         not(camillafloat_f32)
     ))]
     #[test]
-    fn graph_edits_keep_the_installed_binding_until_explicit_retirement() {
-        use crate::config::graph::{Mode, Preview, Retirement};
+    fn graph_edits_keep_the_installed_binding_until_verified_retirement() {
+        use crate::config::graph::{Preview, Retirement, State};
         let parse = |doc| serde_json::from_value(doc).unwrap();
+        let retired = |id| Retirement {
+            id,
+            output_retired: true,
+            commands_retired: true,
+            evidence_retired: true,
+            inhibited: true,
+        };
+        let required = parameters(false);
         for rate in [44100, 48000] {
-            let (ordinary, managed) = graph_documents(rate);
-            let mut run = Preview::prepare(parse(managed.clone()), None, CALIBRATION).unwrap();
+            let (ordinary, mut managed) = graph_documents(rate);
+            managed["protection"]["parameters"]["policies"]["power"] = json!({
+                "kind":"short_power","targets":["tw_l"],"limit_dbfs":-6.0,"tau_s":0.1
+            });
+            let mut run =
+                Preview::prepare(parse(managed.clone()), None, CALIBRATION, &required).unwrap();
             let first = run.id();
-            let mut signal = managed;
-            signal["protection"].as_object_mut().unwrap().remove("mode");
-            let mut explicit = signal.clone();
-            explicit["protection"]["mode"] = json!("SignalOnly");
-            explicit["devices"]["target_level"] = json!(768);
-            for doc in [signal.clone(), explicit] {
-                let err = run.reload(parse(doc), None, CALIBRATION).unwrap_err();
-                assert!(err.to_string().contains("managed hold"));
-            }
+            let mut samples = vec![vec![0.0; 256]; 24];
+            samples[0][37] = 1.0;
+            assert_eq!(
+                run.detector()
+                    .process(&mut samples, 256, Main::Observable, true),
+                Output::Silence
+            );
+            let fault = run.detector().fault().unwrap();
+            assert_eq!(fault.reason, Reason::Peak);
+            let power = heat(run.detector());
+            assert!(power.0 > 0.0);
+            let boundary = run.detector().boundary();
+            let installed = run.graph().clone();
+            let expected = &installed.protection.as_ref().unwrap().parameters;
+
+            // Omission replaces the entire object on full reload or pointer replacement.
+            let mut omitted = managed.clone();
+            omitted["protection"]
+                .as_object_mut()
+                .unwrap()
+                .remove("mode");
+            let yaml = yaml_serde::to_string(&omitted).unwrap();
             let err = run
-                .set_value("/protection", signal["protection"].clone(), CALIBRATION)
+                .reload(
+                    yaml_serde::from_str(&yaml).unwrap(),
+                    Some("reload.yml"),
+                    CALIBRATION,
+                    None,
+                )
                 .unwrap_err();
-            assert!(err.to_string().contains("managed hold"));
-            let expected = parameters(false);
+            assert!(err.to_string().contains("explicit Managed"), "{err}");
+            let err = run
+                .set_value(
+                    "/protection",
+                    omitted["protection"].clone(),
+                    CALIBRATION,
+                    None,
+                )
+                .unwrap_err();
+            assert!(err.to_string().contains("explicit Managed"), "{err}");
+            let err = run
+                .set_value(
+                    "/devices/playback/type",
+                    json!("Unknown"),
+                    CALIBRATION,
+                    None,
+                )
+                .unwrap_err();
+            assert!(err.to_string().contains("unknown variant"), "{err}");
+            let stdout = json!({"type":"Stdout","channels":24,"format":"S16_LE"});
+            let err = run
+                .set_value(
+                    "/devices/playback",
+                    stdout,
+                    CALIBRATION,
+                    Some(retired(first)),
+                )
+                .unwrap_err();
+            assert!(err.to_string().contains("standard ALSA"), "{err}");
+            let mut signal = managed.clone();
+            signal["protection"]["mode"] = json!("SignalOnly");
+            signal["devices"]["target_level"] = json!(768);
+            let err = run
+                .reload(
+                    parse(signal.clone()),
+                    None,
+                    CALIBRATION,
+                    Some(retired(first)),
+                )
+                .unwrap_err();
+            assert!(err.to_string().contains("explicit Managed"), "{err}");
             for (patch, reason) in [
-                (json!({"protection":{"mode":null}}), "managed hold"),
-                (json!({"protection":{"mode":"SignalOnly"}}), "managed hold"),
+                (json!({"protection":{"mode":null}}), "explicit Managed"),
+                (
+                    json!({"protection":{"mode":"SignalOnly"}}),
+                    "explicit Managed",
+                ),
                 (
                     json!({"protection":null,"pipeline":ordinary["pipeline"]}),
-                    "remove the final guard",
+                    "Missing required final guard",
                 ),
                 (
                     json!({"protection":{"channels":5}}),
@@ -1908,60 +2013,64 @@ mod tests {
                     "processing capacity",
                 ),
                 (json!({"devices":{"chunksize":usize::MAX}}), "overflows"),
+                (
+                    json!({"devices":{"target_level":512}}),
+                    "restart requires retirement",
+                ),
             ] {
-                let err = run.patch(&patch, CALIBRATION).unwrap_err();
+                let err = run.patch(&patch, CALIBRATION, None).unwrap_err();
                 assert!(err.to_string().contains(reason), "{err}");
                 assert_eq!(run.id(), first);
-                assert_eq!(run.mode(), Some(Mode::Managed));
-                assert_eq!(run.plan().unwrap().parameters(), &expected);
+                assert_eq!(run.state(), State::Held);
+                assert_eq!(run.graph(), &installed);
+                assert_eq!(run.plan().parameters(), expected);
+                assert_eq!(run.detector().boundary(), boundary);
+                assert_eq!(run.detector().fault(), Some(fault));
+                assert_eq!(heat(run.detector()), power);
             }
 
-            let retired = |id| Retirement {
-                id,
-                output_retired: true,
-                commands_retired: true,
-                evidence_retired: true,
-                inhibited: true,
-            };
-            // A device restart must still preserve the guard and managed mode.
-            run.patch(
-                &json!({
-                    "devices":{
-                        "capture":{"type":"Stdin", "format":"S32_LE", "device":null,
-                            "link_volume_control":null, "link_mute_control":null, "stop_on_inactive":null},
-                        "enable_rate_adjust":true, "resampler":{"type":"Slip"}
-                    },
-                    "protection":{"parameters":{"policies":{"hf_peak":{"limit_dbfs":-1.0}}}}
-                }),
-                CALIBRATION,
-            )
-            .unwrap();
+            // A merge retains Managed. The same changed device graph needs retirement.
+            let edit = json!({
+                "devices":{
+                    "capture":{"type":"Stdin", "format":"S32_LE", "device":null,
+                        "link_volume_control":null, "link_mute_control":null, "stop_on_inactive":null},
+                    "enable_rate_adjust":true, "resampler":{"type":"Slip"}
+                },
+                "protection":{"parameters":{"policies":{"hf_peak":{"limit_dbfs":-1.0}}}}
+            });
+            // Same initial document and local edit count, but a different preview.
+            let other =
+                Preview::prepare(parse(managed.clone()), None, CALIBRATION, &required).unwrap();
+            let err = run
+                .patch(&edit, CALIBRATION, Some(retired(other.id())))
+                .unwrap_err();
+            assert!(err.to_string().contains("Incomplete retirement"), "{err}");
+            assert_eq!(run.id(), first);
+            assert_eq!(run.detector().boundary(), boundary);
+            run.patch(&edit, CALIBRATION, Some(retired(first))).unwrap();
             let second = run.id();
             assert_ne!(second, first);
-            assert_eq!(run.mode(), Some(Mode::Managed));
+            assert_eq!(run.state(), State::Held);
             assert!(matches!(
-                run.plan().unwrap().parameters().policies["hf_peak"],
+                run.plan().parameters().policies["hf_peak"],
                 Instance::Peak {
                     limit_dbfs: -1.0,
                     ..
                 }
             ));
-            assert!(
-                run.restart(retired(second), parse(signal.clone()), None, CALIBRATION)
-                    .is_err()
-            );
+            assert_eq!(run.detector().fault(), Some(fault));
+            assert_eq!(heat(run.detector()), power);
+            let err = run
+                .restart(retired(second), parse(managed.clone()), None, CALIBRATION)
+                .unwrap_err();
+            assert!(err.to_string().contains("explicit Stop"), "{err}");
             run.stop();
-            assert!(
-                run.reload(parse(signal.clone()), None, CALIBRATION)
-                    .is_err()
-            );
-            let mut other = Preview::prepare(parse(signal.clone()), None, CALIBRATION).unwrap();
-            other
-                .set_value("/devices/target_level", json!(512), CALIBRATION)
-                .unwrap();
+            let err = run
+                .reload(parse(managed.clone()), None, CALIBRATION, None)
+                .unwrap_err();
+            assert!(err.to_string().contains("fresh run"), "{err}");
             for proof in [
                 retired(first),
-                retired(other.id()),
                 Retirement {
                     output_retired: false,
                     ..retired(second)
@@ -1979,24 +2088,101 @@ mod tests {
                     ..retired(second)
                 },
             ] {
-                assert!(
-                    run.restart(proof, parse(signal.clone()), None, CALIBRATION)
-                        .is_err()
-                );
+                let err = run
+                    .restart(proof, parse(managed.clone()), None, CALIBRATION)
+                    .unwrap_err();
+                assert!(err.to_string().contains("Incomplete retirement"), "{err}");
                 assert_eq!(run.id(), second);
             }
-            run.restart(retired(second), parse(signal), None, CALIBRATION)
+            let mut weaker = managed.clone();
+            weaker["protection"]["parameters"]["policies"]
+                .as_object_mut()
+                .unwrap()
+                .remove("hf_freeze");
+            for (doc, reason) in [
+                (ordinary, "Missing required final guard"),
+                (omitted, "explicit Managed"),
+                (signal, "explicit Managed"),
+                (weaker, "coverage"),
+            ] {
+                let err = run
+                    .restart(retired(second), parse(doc), None, CALIBRATION)
+                    .unwrap_err();
+                assert!(err.to_string().contains(reason), "{err}");
+                assert_eq!(run.state(), State::Stopped);
+                assert_eq!(run.id(), second);
+            }
+            let new_rate = if rate == 44100 { 48000 } else { 44100 };
+            managed["devices"]["samplerate"] = json!(new_rate);
+            run.restart(retired(second), parse(managed), None, CALIBRATION)
                 .unwrap();
-            assert_eq!(run.mode(), Some(Mode::SignalOnly));
-            assert!(
-                run.reload(parse(ordinary.clone()), None, CALIBRATION)
-                    .is_err()
-            );
-            run.stop();
-            run.restart(retired(run.id()), parse(ordinary), None, CALIBRATION)
-                .unwrap();
-            assert_eq!(run.mode(), None);
-            assert!(run.plan().is_none());
+            assert_ne!(run.id(), second);
+            assert_eq!(run.state(), State::Held);
+            assert_eq!(run.plan().geometry().rate, new_rate);
+            assert_eq!(run.detector().fault(), Some(fault));
+            assert_eq!(heat(run.detector()), power);
         }
+    }
+
+    #[cfg(all(
+        target_os = "linux",
+        not(feature = "threaded-alsa"),
+        not(camillafloat_f32)
+    ))]
+    #[test]
+    fn graph_recovery_rechecks_the_binding_and_restarts_observation() {
+        use crate::config::graph::{Preview, Retirement, State};
+        let required = with_policies(json!({
+            "peak":{"kind":"peak","targets":["tw_l"],"limit_dbfs":-1.0}
+        }));
+        let (_, mut doc) = graph_documents(48000);
+        doc["protection"]["parameters"] = json!(required);
+        let graph = serde_json::from_value(doc).unwrap();
+        let mut run = Preview::prepare(graph, None, CALIBRATION, &required).unwrap();
+        let mut samples = vec![vec![0.0; 256]; 24];
+        let mut observe = |run: &mut Preview| {
+            for _ in 0..2 {
+                assert_eq!(
+                    run.detector()
+                        .process(&mut samples, 256, Main::Observable, true),
+                    Output::Silence
+                );
+            }
+            assert!(run.detector().observation().ready());
+            assert_eq!(run.state(), State::Held);
+        };
+        observe(&mut run);
+        // Gain changes invalidate credit even when the detector plan is identical.
+        run.set_value(
+            "/mixers/out/mapping/0/sources/0/gain",
+            json!(-3),
+            CALIBRATION,
+            None,
+        )
+        .unwrap();
+        assert_eq!(run.detector().observation().baseline_end(), None);
+        observe(&mut run);
+        let ready = run.detector().observation();
+        let id = run.id();
+        let retired = || Retirement {
+            id,
+            output_retired: true,
+            commands_retired: true,
+            evidence_retired: true,
+            inhibited: true,
+        };
+        let err = run.recover(retired(), CalibrationId(2)).unwrap_err();
+        assert!(err.to_string().contains("calibration"), "{err}");
+        assert_eq!(run.state(), State::Stopped);
+        assert_eq!(run.id(), id);
+        run.recover(retired(), CALIBRATION).unwrap();
+        assert_ne!(run.id(), id);
+        assert_eq!(run.state(), State::Held);
+        let fresh = run.detector().observation();
+        assert_ne!(fresh.attempt(), ready.attempt());
+        assert_eq!(fresh.context(), Context::PreRelease);
+        assert_eq!(fresh.floor(), ready.end());
+        assert_eq!(fresh.baseline_end(), None);
+        assert_eq!(fresh.healthy_frames(), 0);
     }
 }

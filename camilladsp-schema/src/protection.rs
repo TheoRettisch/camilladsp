@@ -1,4 +1,4 @@
-//! Detector configuration and optional final guard for offline v5 graph validation.
+//! Detector configuration and final guard validation for v5 graphs.
 //! Numerical preparation at the effective geometry belongs to the signal engine.
 use crate::{
     Res,
@@ -10,7 +10,7 @@ use serde::{
     de::{Error, MapAccess, Visitor},
 };
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     fmt,
     marker::PhantomData,
     num::NonZeroUsize,
@@ -28,10 +28,53 @@ pub struct Graph {
 }
 
 impl Graph {
-    /// Resolve the ordinary v5 graph, including overrides, before checking the
-    /// guard. The engine still needs to check capabilities and compile the plan.
+    /// Offline validation accepts ordinary graphs and makes no playback decision.
     pub fn validate(&mut self, filename: Option<&str>) -> Result<ImpulseCache, Issues> {
-        config::validate_graph(&mut self.config, filename, self.protection.as_ref())
+        let impulses =
+            config::validate_graph(&mut self.config, filename, self.protection.as_ref())?;
+        if let Some(guard) = &self.protection {
+            guard.coverage()?;
+        }
+        Ok(impulses)
+    }
+
+    /// Resolve v5 overrides and pipeline references and check the required speaker
+    /// mapping and policy kinds against an independent inventory. The engine still
+    /// checks the build and compiles these parameters at the resolved geometry.
+    pub fn validate_managed(
+        &mut self,
+        filename: Option<&str>,
+        required: &Parameters,
+    ) -> Result<(ImpulseCache, Parameters), Issues> {
+        let guard = self.protection.as_ref().ok_or_else(|| {
+            Issue::invalid(issue_path!["protection"], "Missing required final guard")
+        })?;
+        let impulses = config::validate_graph(&mut self.config, filename, Some(guard))?;
+        if guard.mode != Some(Mode::Managed) {
+            return Err(Issue::invalid(
+                issue_path!["protection", "mode"],
+                "The final guard requires explicit Managed mode",
+            )
+            .into());
+        }
+        let covered = guard.coverage()?;
+        let expected = required.coverage(guard.channels.get()).map_err(|e| {
+            Issue::invalid(
+                issue_path!["protection"],
+                format!("Invalid required inventory: {e}"),
+            )
+        })?;
+        if guard.parameters.signals != required.signals
+            || guard.parameters.destinations != required.destinations
+            || !expected.is_subset(&covered)
+        {
+            return Err(Issue::invalid(
+                issue_path!["protection", "parameters"],
+                "Missing required target coverage or changed speaker mapping",
+            )
+            .into());
+        }
+        Ok((impulses, guard.parameters.clone()))
     }
 }
 
@@ -54,8 +97,10 @@ pub struct Guard {
 }
 
 impl Guard {
-    pub fn mode(&self) -> Mode {
-        self.mode.unwrap_or(Mode::SignalOnly)
+    fn coverage(&self) -> Result<Coverage<'_>, Issue> {
+        self.parameters
+            .coverage(self.channels.get())
+            .map_err(|e| Issue::invalid(issue_path!["protection", "parameters"], e.to_string()))
     }
 
     /// Return the ordinary steps only after accounting for the entire pipeline.
@@ -107,9 +152,6 @@ impl Guard {
                 format!("The guard must cover all {lanes} playback channels"),
             ));
         }
-        self.parameters
-            .validate_inventory(lanes)
-            .map_err(|e| Issue::invalid(issue_path!["protection", "parameters"], e.to_string()))?;
         Ok(&steps[..index])
     }
 }
@@ -248,9 +290,15 @@ impl Instance {
     }
 }
 
+type Coverage<'a> = HashSet<(&'a str, std::mem::Discriminant<Instance>)>;
+
 impl Parameters {
     /// Check inventory and coverage before preparing any numerical state.
     pub fn validate_inventory(&self, channels: usize) -> Res<()> {
+        self.coverage(channels).map(drop)
+    }
+
+    fn coverage(&self, channels: usize) -> Res<Coverage<'_>> {
         let count = self.destinations.len();
         if !(1..=MAX_DESTINATIONS).contains(&count) {
             return Err(format!("expected 1 to {MAX_DESTINATIONS} protection destinations").into());
@@ -288,7 +336,7 @@ impl Parameters {
                 );
             }
         }
-        let mut covered = std::collections::HashSet::new();
+        let mut covered = Coverage::new();
         for (name, instance) in &self.policies {
             if !valid_id(name) {
                 return Err(format!("invalid policy ID '{name}'").into());
@@ -332,7 +380,7 @@ impl Parameters {
                 }
             }
         }
-        Ok(())
+        Ok(covered)
     }
 }
 

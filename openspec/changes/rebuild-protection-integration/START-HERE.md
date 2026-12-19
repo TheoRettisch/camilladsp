@@ -3,23 +3,24 @@
 ## Current handoff · 19 December 2026
 
 The [owner decision](../../../../CamillaWatchdog/openspec/changes/native-integration-decisions.md#no-unassessed-dsp-output)
-and [handover](../../../../CamillaWatchdog/openspec/deferred/native-protection-integration-planning/phase-1/dsp-managed-playback.md)
+and [handover](../../../../CamillaWatchdog/openspec/deferred/native-protection-integration-planning/phase-1/dsp-managed-admission.md)
 supersede earlier runtime compatibility instructions. Every executable graph requires the managed
 final guard and standard ALSA. Every run starts held. Only Watchdog commands protection. Keep
 the device-free detector and upstream comparisons. Reject threaded playback and leave its source
 untouched.
 
-Next after review is the device-free part of [4.1](tasks.md#4-require-managed-protection-for-every-playback-graph).
-The [preview](graph-validation.md#design-and-observations) records earlier behavior.
-[Migration](migration.md), protocol agreement and live enforcement remain open. No implementation
-or qualification follows from this planning update. DSP 2.6 and Watchdog WP1 remain blocked.
+Read the [managed admission results](graph-validation.md#managed-admission) separately from the
+[historical preview](graph-validation.md#design-and-observations). [Task 4.1](tasks.md#4-require-managed-protection-for-every-playback-graph)
+remains open for real callers. [AGENTS.md](../../../AGENTS.md#carmilla-protection), the
+[Rust guide](../../../RUST-GUIDE.md#carmilla-protection) and
+[V3.3](../../../../CamillaWatchdog/openspec/changes/CamillaWatchdog-native-output-arbiter-plan-v3.3.md#L434)
+require managed operation even after Stop. Only Watchdog commands HOLD, OBSERVE, OPEN and RESET.
+RESET stays held. Keep activation blocked until §§4–6 enforce the complete path together.
 
-Pending separate guidance updates, apply this decision over the ordinary compatibility instruction
-in [AGENTS.md](../../../AGENTS.md#L8) and the [opt-in and signal-only rules](../../../RUST-GUIDE.md#L116-L120).
-Use [both builds](../../../RUST-GUIDE.md#L81-L83) for comparison and rejection checks. Only standard
-ALSA can pass managed playback acceptance. The older [V3.3 lifecycle](../../../../CamillaWatchdog/openspec/changes/CamillaWatchdog-native-output-arbiter-plan-v3.3.md#L434)
-also describes a stopped-run downgrade. Follow the [current control contract](../../../../CamillaWatchdog/openspec/changes/native-wp0-contract.md#L103)
-on every fresh run.
+On suspected bypass follow the [Backend boundary](design.md#backend-input-on-suspected-dsp-bypass).
+The conditional completion of one earlier Loopback write grants no DSP output authority.
+[Migration](migration.md), companion agreement and qualification remain open. DSP 2.6 and
+Watchdog WP1 remain blocked.
 
 ## Historical standalone assignment
 

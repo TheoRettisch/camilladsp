@@ -290,8 +290,10 @@ gains, frame range, uninterrupted protection history, generations and original e
 offer, including retry and recovery, check identity, ordering, remaining extent and applicable
 limits. No raw chunk, missing decision, failed conversion, lost handoff, substituted bytes or
 retired range can supply signal. Do not recover rejected storage by inspecting its contents.
-Trace verified containment zeros separately. On actual or suspected bypass require strict input
-withdrawal and independent inhibition immediately. No Backend exception applies.
+Trace verified containment zeros separately. On actual or suspected bypass immediately withdraw
+both inputs, contain digitally and start independent Watchdog shutdown. End any contained-trip
+input allowance. No exception permits unassessed DSP output to MOTU. Only Watchdog commands HOLD,
+OBSERVE, OPEN and RESET. RESET leaves output held.
 
 For an isolated later signal trip freeze the exclusive end of the contiguous PCM finally authorized
 strictly before detection. Exclude the whole tripping block and later signal. Under
@@ -303,6 +305,43 @@ disputed frames and reconcile in-flight effects. Bound outstanding software, in-
 and device frames together, including uncertainty, to
 [41 ms of nominal audio](../../../../CamillaWatchdog/openspec/changes/native-integration-decisions.md#combined-buffered-audio).
 Withhold further offers if the bound is unproved.
+
+#### Backend input on suspected DSP bypass
+
+These are system requirements for Backend to Loopback. They grant no DSP submission rights.
+Under provisional [C4c](../../../../CamillaWatchdog/openspec/changes/native-integration-decisions.md#loss-of-dsp-protection-integrity),
+independently verify timely physical shutdown by Watchdog without trusting the disputed DSP.
+During established, qualified playback only, one unavoidable immutable aggregate write across both
+inputs may complete if validly and finally authorized strictly before the original loss. Cancel
+avoidable work. Forbid new commitments from that instant even without notice. No retry, renewal,
+opening, release or qualification credit.
+
+Keep all earlier limits and independent vetoes. A concurrent
+[optical D4](../../../../CamillaWatchdog/openspec/changes/native-integration-decisions.md#optical-write-already-in-flight)
+loss requires its own proof, including effective DSP speaker protection on every affected output.
+Neither C4c nor REV01 case C supplies that proof. Limit the whole offer to the eligible prefix and the
+[aggregate ceiling](../../../../CamillaWatchdog/openspec/changes/native-integration-decisions.md#backend-write-limits)
+of 256 frames at 44.1/48 kHz, 512 at 88.2/96 kHz or 1,024 at 176.4/192 kHz. Score the provisional
+1 ms execution and qualification target from final authorization through known local PCM return,
+including suspension and measurement uncertainty. A miss always fails timing. It alone does not
+bar unavoidable completion of that same write on the same exclusive destination. Every independent
+cutoff still applies. If the result remains unknown at 1 ms, immediately block further use,
+quarantine the outstanding range and begin containment without waiting for a reply.
+
+For [REV01 case C](../../../../CamillaWatchdog/openspec/changes/native-integration-decisions.md#loss-of-both-amplifier-shutdown-paths)
+only, if independently qualified DSP protection and both qualified amplifier shutdown paths
+actually fail after valid commitment, the owner accepts possible speaker damage from this
+combination. At most that same unavoidable write may complete. Credit neither layer. Continue
+fault assertion and heartbeat suppression. Record exposure and missed deadlines. Failed shutdown
+is fatal. Keep release blocked until the defect is resolved, remote off verified, required resets
+and electrical proof completed and the system fully requalified. Defer hardware changes to REV02.
+
+Unverified shutdown alone cannot establish case C. Missing initial qualification, invalid or
+uncertain authorization, earlier hidden loss or an uncovered veto requires proven acceptance
+strictly before the cut or independent exclusion. Count each accepted prefix once and quarantine
+unknown effects. Before recovery exclude delayed writes and clear residual Loopback data, partial
+capture, queues and affected filter history under inhibition. Preserve latches and compatible heat.
+Restore verified protection and repeat full qualification.
 
 #### Write and consumption evidence
 

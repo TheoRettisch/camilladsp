@@ -327,3 +327,94 @@ Stop before 4.2. WP1, DSP 2.6, Backend 4B/4C, iteration 5 and B-P1b remain block
 Keep denial on incomplete evidence and all deadlines. This Stop model cannot authorize
 [manual replacement after incomplete assessment](../../../../CamillaWatchdog/openspec/changes/native-integration-decisions.md#incomplete-dsp-assessment).
 Service recovery verification, process stall ceilings and availability budgets remain open.
+
+## Managed admission
+
+19 December 2026 · Device-free part of [4.1](tasks.md#4-require-managed-protection-for-every-playback-graph)
+on `camilladsp-protected` at `176ab3d8b40d238ff0284306a8adad16a33a45d1` plus this change.
+Clean index and tree on entry. The 17 December results and commands above describe the earlier API.
+Read the [assignment](../../../../CamillaWatchdog/openspec/deferred/native-protection-integration-planning/phase-1/dsp-managed-admission.md)
+at Watchdog `9da1995f73cdef97916fb733f0dd25acfc0d7b68`. Rechecked the
+[central record](../../../../CamillaWatchdog/openspec/changes/native-integration-decisions.md#loss-of-dsp-protection-integrity)
+at `f2962098d5815cfb001d6ab052615ac2f4531577`, including subsequent working copies of the
+assignment and decisions (SHA-256 prefixes `765f2029` and `070aeeb1`). They distinguish the
+1 ms timing verdict from permission for the same unavoidable completion. Revised optical D4
+still requires proof of effective speaker protection. [Design §6](design.md#backend-input-on-suspected-dsp-bypass)
+separates that veto, C4c and REV01 case C from the unconditional A3 output checks.
+
+[Schema validation](../../../camilladsp-schema/src/protection.rs#L30-L81) keeps ordinary offline
+validation available. Managed admission checks explicit mode, the final guard and all required
+destination and policy-kind pairs against a separately supplied inventory. The preview keeps
+that mapping fixed across edits and Stop. The editable document cannot redefine the minimum.
+This models a caller supplying trusted requirements. It cannot approve calibration, limits or
+physical routing. The [preview](../../../src/config/graph.rs#L56-L86) checks the build and
+compiles at resolved processing geometry. Its only states are held and stopped.
+
+| Input or transition | Observed |
+|---|---|
+| File-style YAML and standby JSON, standard Linux f64 ALSA | Held at 44,100 and 48,000 Hz, 256 frames, 24 lanes. Corrected plans required 88,320 and 96,000 frames. Also accepted 32,000 × 128 × 5 with synchronous resampling. |
+| Missing or null protection or mode, explicit SignalOnly | Parseable, refused by admission. |
+| Missing, bypassed, repeated or nonfinal guard, wrong width, missing kind or target, lane remap | Rejected. Unknown backend and unsupported enable switches fail deserialization. Stdout, threaded ALSA and f32 fail capability checks. |
+| Full replacement or pointer omits mode, merge deletes protection or mode, device edit loses coverage, invalid numerical or capacity input | Rejected. Installed graph, plan, ID, hold, detector boundary, peak latch and nonzero short power survived. |
+| Merge retains Managed and changes capture, adjustment and peak limit | Revalidated. Device restart needed matching retirement. Held with new ID and retained fault and heat. A gain-only edit invalidated prior observation. |
+| Stop or incomplete, stale or foreign retirement | No new run. Even complete retirement could not admit a downgrade. Both rate directions preserved the original trip and absolute power. |
+| Recovery after detector readiness | Changed calibration left the preview stopped. Valid recovery started held with a fresh ID, attempt and zero observation credit. |
+
+Repeated the [retained pair replay](#replay-the-retained-pair) with the same input hashes against
+the extraction in Backend `f9fbb2e`. For the current API take `required` from the parity fixture
+as in [the detector tests](../../../src/protection.rs#L644-L656). Check each destination's lane,
+role and sorted required kinds against both catalog entries. Pass `&required` fourth to
+`Preview::prepare`, use `state()` and `plan()` directly and pass `None` last to `patch` and
+`reload` without retirement. All four R44 FIR byte comparisons passed. The ordinary v5 parser
+still rejected the managed key on both inputs.
+
+In the isolated process the R48 override to 44,100 Hz produced 88,320 frames. Deleting the right
+peak target and overflowing chunk scaling both failed with ID 3 and the prior geometry and plan
+intact. With all four retirement observations for ID 3, `recover` rejected a zero rate override
+and stayed stopped. Changing the override to 48,000 produced held ID 4 at 96,000 frames.
+
+### Managed admission checks
+
+Linux x86_64, Rust and Cargo 1.97.1, same lockfile as above. Ran the focused checks first.
+The standard build ran three graph tests. Threaded and f32 each ran the admission test and
+rejected otherwise valid managed inputs at both rates. The positive lifecycle tests require
+standard ALSA and f64.
+
+```bash
+cargo test -p camilladsp-schema graph_guard
+cargo test --lib protection::tests::graph_
+cargo test --features threaded-alsa --lib protection::tests::graph_
+RUSTFLAGS="--cfg camillafloat_f32" cargo test --lib protection::tests::graph_
+```
+
+Repeated the [workspace and CI commands](#reproduction-and-checks) starting at `cargo fmt --all`.
+Formatting, all-target all-feature Clippy and `cargo check` passed. Default, PipeWire and debug
+with secure WebSocket each passed 362 engine and 48 schema tests. f32 passed 360 and 48.
+Strict schema Clippy and both generated document checks passed, including a separate
+`cargo test -p camilladsp-schema --features utoipa --test ws_docs` with `UPDATE_DOCS` unset.
+The [isolated offline package check](#packaging) passed for both crates. Compared the five
+changed Rust files against the unpacked sources. The two strict workspace Clippy commands above
+still failed only on the existing `alsa` 0.12.2 `DeviceIter` deprecations at
+[lines 20 and 105](../../../src/alsa_backend/utils.rs#L20-L105). No lint suppression.
+Strict OpenSpec validation, changed local links and `git diff --check` passed.
+
+### Caller gaps
+
+The [schema tests](../../../camilladsp-schema/src/config/utils.rs#L2097) and
+[graph sequences](../../../src/protection.rs#L1799) use parsed inputs and simulated observations.
+Tests seed the actual section 3 detector in memory. Existing
+[all-lane tests](../../../src/protection.rs#L672) retain shape, nonfinite and numerical checks
+on untargeted output. No input grants opening rights. Retirement facts are supplied by the
+replay. Actual inhibition, queue disposal and command and evidence reconciliation remain unproved.
+
+The [startup and standby loop](../../../src/engine.rs#L329-L343),
+[SIGHUP](../../../src/engine_process_signals.rs#L60-L70),
+[WebSocket edits](../../../src/websocket_server/mod.rs#L1367-L1453) and
+[submission](../../../src/websocket_server/utils.rs#L34-L61) still use ordinary Configuration.
+[Device restart and Stop](../../../src/engine.rs#L156-L177) and
+[reentry](../../../src/engine.rs#L418-L491) have no managed installation acknowledgement.
+Next, verify admission at one real caller before enqueue, starting with file load and SIGHUP
+under a no-activation test. Verify trusted coverage and the exact installed graph, FIRs,
+negotiated geometry and backend, failed reopen, durable faults and history, and independent
+retirement across all callers before closing 4.1. Activation requires §§4–6 together. No timing,
+device, hardware or production qualification. DSP 2.6 and Watchdog WP1 remain blocked.

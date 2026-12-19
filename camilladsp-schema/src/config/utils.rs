@@ -2094,7 +2094,7 @@ pipeline:
     }
 
     #[test]
-    fn optional_guard_resolves_after_tokens_and_keeps_native_validation() {
+    fn graph_guard_resolves_after_tokens_and_keeps_native_validation() {
         use crate::protection::Graph;
         let ordinary = with_filter("type: Gain\n    parameters: {gain: 3.0}");
         let mut graph: Graph = yaml_serde::from_str(&ordinary).unwrap();
@@ -2107,6 +2107,7 @@ pipeline:
 protection:
   name: guard_2
   channels: 2
+  mode: Managed
   parameters:
     signals: {{left: {{lane: 0, role: tweeter}}}}
     destinations: {{tw: left}}
@@ -2114,11 +2115,16 @@ protection:
 "
         );
         let mut graph: Graph = yaml_serde::from_str(&protected).unwrap();
-        graph.validate(None).unwrap();
+        let required = graph.protection.as_ref().unwrap().parameters.clone();
+        graph.validate_managed(None, &required).unwrap();
         // Neither the live loader nor a stripped ordinary graph can silently play it.
         assert!(parse(&protected).is_err());
         assert!(validate_config(&mut graph.config, None).is_err());
         assert!(yaml_serde::from_str::<Graph>(&format!("{protected}typo: 1")).is_err());
+        // v5 has bypassed, no separate enable switch that could be silently ignored.
+        let disabled = protected.replace("mode: Managed", "mode: Managed\n  enabled: false");
+        let err = yaml_serde::from_str::<Graph>(&disabled).unwrap_err();
+        assert!(err.to_string().contains("enabled"), "{err}");
 
         let original = graph.config.pipeline.clone().unwrap();
         let gain = original[0].clone();
@@ -2135,12 +2141,20 @@ protection:
             (vec![guard.clone(), gain], "must be the final step"),
         ] {
             graph.config.pipeline = Some(steps);
-            let error = graph.validate(None).err().unwrap().to_string();
+            let error = graph
+                .validate_managed(None, &required)
+                .err()
+                .unwrap()
+                .to_string();
             assert!(error.contains(reason), "{error}");
         }
         graph.config.pipeline = Some(original);
         graph.config.filters = None;
-        let error = graph.validate(None).err().unwrap().to_string();
+        let error = graph
+            .validate_managed(None, &required)
+            .err()
+            .unwrap()
+            .to_string();
         assert!(error.contains("missing filter 'f'"), "{error}");
     }
 }

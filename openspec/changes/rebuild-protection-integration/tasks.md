@@ -27,9 +27,13 @@ Work in the prepared `camilladsp-protected` checkout at the pinned upstream Cami
   fallback, and independent read-only Controller and Backend Manager cursors for inhibited checkout.
 - [ ] 2.3 Obtain Watchdog companion deltas for mandatory managed admission, exact controls
   (HOLD, OBSERVE, OPEN and RESET), receipts, independent qualification, standard ALSA only and
-  rejection before activation. Verify independent shutdown and strict withdrawal on suspected
-  bypass. Map the retired protocol-2 cadence of 5 ms and <4.8 ms worker gate to successor failure
-  coverage. Retain independent 30 ms source expiry, guard, parent, physical and command bounds.
+  rejection before activation. On suspected bypass verify immediate withdrawal of both inputs,
+  digital containment and independent Watchdog shutdown. Agree the
+  [C4c and REV01 boundaries](design.md#backend-input-on-suspected-dsp-bypass) for one earlier
+  unavoidable Loopback write, strict fallback and independent D4 vetoes. Distinguish a missed
+  1 ms target from a binding acceptance cutoff. No exception for DSP output to MOTU. Map the
+  retired protocol-2 cadence of 5 ms and <4.8 ms worker gate to successor failure coverage.
+  Retain independent 30 ms source expiry, guard, parent, physical and command bounds.
   Inventory each emergency origin with its original timestamp, pre-existing protection and feasible
   timing interval.
 - [ ] 2.4 Obtain Controller, renderer, CarControl and destination owner review of serialized
@@ -81,14 +85,12 @@ selects corrected power and LF for integration. WP1 and 2.6 remain blocked.
   graph, plan, identity, hold, latches and compatible histories. Verify successful retirement
   cannot authorize downgrade. Retain detector independence from deployment policy.
 
-  **Next DSP work after review.** Start with device-free admission and test changes using the
-  completed section 3 compiler, 1.3 ledger and 2.1 comparison inputs. The
-  [17 December preview](graph-validation.md#design-and-observations) accepted absent protection,
-  defaulted to `SignalOnly` and permitted downgrade after retirement. Preserve those results.
-  Separate generic offline parsing checks from executable rejection in the existing schema and
-  graph tests. Retain valid managed controls at both rates and test real callers before closing
-  4.1. No activation until the guard, evidence, writer and Watchdog controls in §§4–6 enforce
-  the contract together.
+  [Device-free admission](graph-validation.md#managed-admission) covers the resolved graph,
+  detector history and modeled retirement at both rates. Keep the
+  [17 December preview](graph-validation.md#design-and-observations) as historical evidence.
+  Verify real callers, independent coverage inputs, negotiated capabilities, installation and
+  retirement before closing 4.1. No activation until the guard, evidence, writer and Watchdog
+  controls in §§4–6 enforce the contract together.
 
 - [ ] 4.2 Integrate the final-candidate engine after all processing and gains. Check every lane
   before conversion, including untargeted outputs. Contain the whole block and subsequent signal
@@ -219,8 +221,14 @@ These tasks are shared acceptance dependencies. Record linked owner outcomes, or
   mixed versions or wrong bindings and obtain separate image-level MOTU USB delivery proof (⑥).
 - [ ] 9.3 Record separately authorized qualification at 44.1 and 48 kHz, then each later rate
   before use. Verify every PCM submission under A3, independent algorithm, calibration and routing
-  checks, strict withdrawal and independent shutdown on suspected bypass, and guarded manual
-  replacement after incomplete assessment. Score direct and suppressed indications, stalled
+  checks and guarded manual replacement after incomplete assessment. On suspected bypass verify
+  immediate withdrawal of both inputs, digital containment and independent shutdown. Score
+  [C4c and REV01 case C](design.md#backend-input-on-suspected-dsp-bypass) separately from A3.
+  Check valid prior commitment, original loss without notice, cancellation, aggregate frame
+  ceilings, exact prefix, quarantine, cleanup, D4 and strict fallback. Fail timing on a missed
+  1 ms execution target even if the same unavoidable write may still complete. Verify fatal
+  shutdown failure blocks release through repair, verified off and full qualification. Grant
+  neither failed layer protection credit. Score direct and suppressed indications, stalled
   publishers, pre-publication suspension, conservative source expiry and end-to-end guard, parent,
   physical and acknowledgement limits from V3.3 §10. Include independent inhibition, process loss,
   stall, suspend, disconnect, held RESET, startup, unmute, both rate directions and held-item
