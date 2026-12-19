@@ -429,31 +429,40 @@ withdrawal and inhibition without independent evidence. No physical, target timi
 
 At `b097f1c` the first divergence was the initial ordinary graph reaching the queue. SIGHUP
 also queued it. Both refused the managed document. Now [startup](../../../src/engine.rs#L306-L316)
-and the [SIGHUP arm](../../../src/engine_process_signals.rs#L66-L95) use
+and the [SIGHUP arm](../../../src/engine_process_signals.rs#L47-L78) use
 [one file check](../../../src/config/graph.rs#L91-L122) before sending. With no trusted inventory
-the executable refuses both. Only the controlled callers supplied the independent parity
+the executable refuses both before file I/O. Only the controlled callers supplied the parity
 requirements and calibration 1. No file may supply its own minimum. The build, standard ALSA
 selection, f64, resolved geometry, guard, coverage and plan were checked without opening a device.
 
-The [regression](../../../src/protection.rs#L1799-L1928) uses the real bounded command channel,
-a temporary YAML document and a finite signal iterator. It checks the complete resolved v5
-configuration, including the final guard reference. Changing the relative, tokenized FIR between
+The [regression](../../../src/protection.rs#L1799-L1919) calls the startup and reload handlers
+with a temporary YAML document. It checks each result and drains the bounded command channel
+before the next send. It compares the resolved v5 configuration, including the final guard
+reference, with explicit expected values. Changing the relative, tokenized FIR between
 sends left the first cache at [0.5, −0.25] and the second at [0.125]. Threaded ALSA and f32
 queued neither. The file test replaces the simulated YAML load. The JSON preview check remains.
 
-In separate private exports of the before and current callers, the receiver drained the startup
-command, ran the signal monitor synchronously with one SIGHUP, drained again and returned before
-thread launch. No OS signal delivery was tested. The [pair conversion](#replay-the-retained-pair)
-verified the original catalog and assets. Both R44 commands carried all four decoded FIRs
+In private exports the receiver inspected startup success **and failure** inside `run_engine`.
+The original error check accepted status 101 alone, which a panic can also return. It now
+requires an explicit empty receiver record before that exit. On success the driver changed the
+active path, ran the original signal loop synchronously with one SIGHUP, drained again and
+returned before thread launch. The private export substitutes the inventory arguments and
+signal source. No OS signal delivery was tested. Both callers also refused a valid document
+without independent requirements.
+
+The [pair conversion](#replay-the-retained-pair) verified the catalog and assets. Each received
+configuration matched ordinary v5 resolution of the original document with the final guard
+step set aside and restored. This shares the upstream resolver. Comparing the two callers
+alone could miss the same error in both. Both R44 commands carried all four decoded FIRs
 (4,096 / 256 / 4,096 / 256 taps in mid HP, mid LP, sub LP, tweeter HP order). Each matched
 the original bytes. Both R48 commands followed the 44,100 Hz override in the extra trial.
 An initial comparison of serialized bytes differed on map order. Comparing decoded values
 confirmed equality. The recorded hashes use sorted JSON keys and do not claim installed identity.
 
 Each ordinary graph, SignalOnly, omitted or null mode, missing right peak, bypass, duplicate,
-post-guard step, disabled switch, width 23, excessive chunk and Stdout failed startup (101)
-and left the reload receiver empty. Rejected reloads have no command to alter the installed
-state. The [held preview sequence](../../../src/protection.rs#L2022) separately checks graph,
+post-guard step, unsupported `enabled: false` field, width 23, excessive chunk and Stdout failed
+startup (101) and left both receivers empty. Rejected reloads sent no command. The
+[held preview sequence](../../../src/protection.rs#L2013) separately checks graph,
 plan, ID, hold, boundary, peak latch and nonzero power. There is no live installed-state proof.
 
 The v5 command carries configuration and taps only. The compiled guard plan and declaration
@@ -469,8 +478,10 @@ processing, either ALSA implementation, the WebSocket protocol or the historical
 ### Signal history and owner loss
 
 The [independent exchange](phase-1-b/README.md#exact-exchange) reproduced its original pages,
-faults and scores. The private Rust probe uses the real detector, FftConv and S24_3_LE converter
-with the prior scratch instrumentation. A separate Watchdog process reads the retained page,
+faults and scores. Only the historical exchange uses its detector instrumentation, which
+changes incident recording and assessment order. The crash probe builds first, with the
+checkout detector, FftConv and S24_3_LE converter unchanged. The two builds gave identical
+crash observations. A separate Watchdog process reads the retained page,
 checks its own catalog and alone sends the four controls. The DSP wrapper, driver and mock sink
 share a Python process. The writer, Manager, Controller, independent actuator and platform
 observations are scripted. No actual PCM call, native peer authentication or hardware action.
@@ -488,6 +499,7 @@ observations are scripted. No actual PCM call, native peer authentication or har
 * New trials use the [WP0 identities](../../../../CamillaWatchdog/openspec/changes/native-wp0-replays.md#common-input-and-verdict),
   b1/n1 MONOTONIC origin 1,000,000,000 ns, 256 × 24 and binding 5 (peaks and power).
   HOLD, OBSERVE, baseline, 512 credited frames and OPEN precede the writer comparison.
+  This shorter test plan exercises retirement only. It cannot qualify either retained graph.
   Manager starts established. Python starts with authorized silence. Live release, settled
   sense, protection, optical isolation and both acquisitions are assumptions. Progress +8 ms,
   authorization +10, dispatch +10.100, acceptance +10.300 and return +10.400 are scripts.
@@ -502,64 +514,85 @@ observations are scripted. No actual PCM call, native peer authentication or har
   [273,512), corresponding to music [256,273) or [0,17). Neither cancellation nor possible
   capture proves playback. Unknown has no reliable acceptance or return at +11 ms. Quarantine
   the whole offer, including in its no-death twin. The separate stall end is +18 ms.
+  The healthy mock checks all PCM bytes outside the marked samples and allows one PCM unit
+  of rounding at each marker. Tags at offsets 17 and 255 distinguish full from prefix capture.
 * At notice the old sink froze at 8,448. In known crash branches eight markers reached the
   inhibited FIR at DSP [1,024,1,280), five remained queued and four in partial capture.
-  W survived Manager loss. For Python the old W process exited, D disconnected and no missing
-  owner issued a receipt. A qualified replacement pair and exclusion of hidden loss remain
-  external prerequisites. The positive branch launches a fresh independent W endpoint.
-* The private retirement decision required the old instance, pipeline, backend, attempt, demand
-  and destination (1/2/3/8/12/14), inhibition, exclusive closure, settled operations, disposal,
-  retired output, commands and evidence, a qualified W and a last effect strictly before
-  capture disposal. Surviving access, unknown or equal last effect, wrong destination, missing
-  inhibition or missing replacement refused recovery. Full branches withheld the last bound.
+  W survived scripted Manager loss. For Python the driver closed the old W process's input
+  at notice, waited for exit and injected disconnect at D. The missing owner issued no receipt.
+  This tests neither crash detection nor shutdown latency. Only the cleared branch launches
+  a fresh independent W endpoint.
+* The private retirement decision matched the earlier DSP epoch (instance, binding, rate,
+  pipeline, backend, reset, attempt, edit and implementation), demand 12 and destination 14.
+  It required inhibition, exclusive closure, settled operations, disposal, retired output,
+  commands and evidence, Controller authorization, continuous protection, a qualified W and
+  a last effect strictly before capture disposal. D used its local disconnect to require a new
+  owner. Surviving access, unknown or equal last effect, wrong destination, missing inhibition,
+  missing Controller approval, unqualified replacement, reuse of the lost owner or unverified
+  protection continuity refused recovery. Full branches withheld the last bound.
   The cleared prefix supplied +17 ms last effect and +19 disposal at +20. **These facts were
   injected, never earned by D.** C must bound surviving access and delayed effects. Controller
   must authorize reconstruction. W must independently establish shutdown, protection continuity
   and replacement eligibility. No automatic music restart.
 * Only the no-trip crash fixture rebuilds. It cleared both input stores, rebuilt the FIR and
   transferred the detector plan with identical nonzero short and long heat. Pipeline/backend
-  became 3/4, destination 15, fresh proof and OBSERVE advanced attempt 8 → 9. Baseline ended
-  at 1,536. Both owners required 512 new frames. No stale marker appeared through qualification.
-  The first PRE_RELEASE candidate [2,048,2,304) matched all 18,432 expected bytes at mock
-  output [16,384,16,640). A separate scripted release, new Play and grant on demand 13 preceded
-  the next clean block. This exercises the affected DSP state, not the full Manager graph.
+  became 3/4, destination 15, fresh proof and OBSERVE advanced attempt 8 → 9. The Rust probe
+  confirmed recovery source 1 or 2 and attempt 9. Baseline ended at 1,536. Both owners required
+  512 new frames. No stale marker appeared through qualification. The first PRE_RELEASE
+  candidate [2,048,2,304) produced 18,432 zero bytes at mock output [16,384,16,640).
+  Only after scripted release, new Play and grant on demand 13 did the next block carry the
+  expected signal. Input stores and sequencing are private models. Full Manager rebuild and
+  live content admission remain unproved.
+* The earlier driver recreated the FIR again after retirement and sent a test pulse before
+  Play. The replacement now occurs once inside retirement. In temporary copies of each cleared
+  branch we skipped one cleanup at a time. At both rates for both losses, retaining the FIR
+  returned markers 1–8 at DSP 2,048. Retaining queued input returned 9–13 at DSP 1,544.
+  Retaining partial input returned 14–17 at DSP 1,549. The scorer rejected all twelve on
+  the observed samples. These positions belong to the split input fixture above.
 * The first R44 Manager rebuild exposed an OBSERVE revision rejection. The W prototype consumed
   the new attempt at HOLD. Preserve the pending change through HOLD and consume it on OBSERVE.
   The private patch also registers the replacement frontier. The failed trace remains in
-  `next/initial`. Per rate 25 known-outcome healthy twins produced useful signal without false
-  interruption. Two no-death unknowns quarantined. Crash outcomes were 23 refusals, two
-  quarantines and two clean first outputs. No checkout or deployment credit.
+  `/tmp/carmilla-b.ncawRmCo/next/initial`. Per rate 29 known-outcome healthy twins produced
+  useful signal without false interruption. Two no-death unknowns quarantined. Crash outcomes
+  were 27 refusals, two quarantines and two clean first outputs. No checkout or deployment
+  credit.
 
 ### Reproduce the file and recovery comparison
 
-Run from `/home/ozie/carmilla/camilladsp-protected`. All six reference HEADs matched the
-handover (DSP b097f1c, Watchdog 63462ea, Backend f9fbb2e, IPC 2268d29, Controller 3cf1a8b,
-Buildroot 91eb667). The register had working edits and the assignment was untracked. The
-manifest hashes the actual inputs. No sibling edits. Historical exchange pins remain DSP
+Run from `/home/ozie/carmilla/camilladsp-protected`. The initial comparison matched the
+handover. This review used DSP 4ce1ffd plus these edits against b097f1c. Backend advanced
+from f9fbb2e to 09d721b with identical retained inputs. During review Watchdog advanced
+63462ea → 8a69403, Controller 3cf1a8b → 50d7ad2 and Buildroot 91eb667 → 7e6079c. IPC stayed
+at 2268d29. Rechecked the updated register (previous working hash `915c47ff`). The crash rules,
+assignment and WP0 inputs were unchanged. No sibling edits. Historical pins remain DSP
 1ec4b6b and Watchdog fda9ba4. Only scratch copies receive the patches.
 
-Private review root `/tmp/carmilla-b.ncawRmCo`. See `inputs.sha256`, `outputs.sha256`,
-`implementation.patch`, `final/call/caller.ndjson`, `review/expected.json` and
-`review/capture/{events.ndjson,wire.ndjson.xz,comparison.ndjson,scores.ndjson,cost.ndjson}`.
+Private review root `/tmp/carmilla-b-review.qCydIePJ`. See `inputs.sha256`, `outputs.sha256`,
+`implementation.patch`, `call/caller.ndjson`, `mutations.ndjson`, `final/expected.json` and
+`final/capture/{events.ndjson,wire.ndjson.xz,comparison.ndjson,scores.ndjson,cost.ndjson}`.
 The compressed checkout rows concatenate the receiver and comparison files. Join fresh trials
 by case, variant, rate, attempt, outcome, retirement, fixture and control. Events give original
 intervals, bindings and producer/observer attempts. The scorer records private loss and order
-separately. Host driver user/system CPU was 4.082/1.405 s and children 30.346/3.411 s for the
-whole extended replay. Voluntary/involuntary switches were 91,929/2,140 and 90,084/5,825.
+separately. Host driver user/system CPU was 7.428/1.522 s and children 43.636/6.005 s for the
+whole extended replay. Voluntary/involuntary switches were 77,448/18,378 and 77,193/36,190.
 No wake attribution. Host time and synthetic clocks are separate.
+
+To repeat the temporary cleanup mutations while the private export is available, run
+`bash /tmp/carmilla-b-review.qCydIePJ/mutate.sh` from this checkout. It writes a new scratch
+directory and checks each changed trial against the unchanged scorer.
 
 ~~~bash
 set -euo pipefail
 p=openspec/changes/rebuild-protection-integration/phase-1-b
-s=/tmp/carmilla-b.ncawRmCo
+s=/tmp/carmilla-b-review.qCydIePJ
 sha256sum --quiet -c "$p/retirement.sha256"
 (cd "$p" && sha256sum --quiet -c SHA256SUMS)
 cargo test --lib protection::tests::graph_
 cargo test --features threaded-alsa --lib protection::tests::graph_
 RUSTFLAGS="--cfg camillafloat_f32" cargo test --lib protection::tests::graph_
 openspec validate rebuild-protection-integration --strict
-if [[ -d "$s/review" ]]; then
-    (cd "$s/review" && python3 -B score.py | cmp - capture/scores.ndjson)
+if [[ -d "$s/final" ]]; then
+    (cd "$s/final" && python3 -B score.py | cmp - capture/scores.ndjson)
 fi
 
 # Fresh private exports, cached crates, tools and lockfile as above

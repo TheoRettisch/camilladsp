@@ -1800,7 +1800,6 @@ mod tests {
         use crate::config::graph::Requirements;
         use crate::{ControllerMessage, engine, engine_process_signals};
         use parking_lot::Mutex;
-        use signal_hook::consts::SIGHUP;
         use std::fs;
 
         let dir = std::env::temp_dir().join(format!("camilladsp-graph-{}", std::process::id()));
@@ -1808,25 +1807,14 @@ mod tests {
         let file = dir.join("config.yml");
         let path = file.to_str().unwrap();
         let active = Mutex::new(Some(path.to_owned()));
-        let (_, logger) = flexi_logger::Logger::try_with_str("off")
-            .unwrap()
-            .build()
-            .unwrap();
         let required = parameters(false);
         let trusted = Some(Requirements {
             calibration: CALIBRATION,
             targets: &required,
         });
         let (tx, rx) = crossbeam_channel::bounded(10);
-        let reload = |requirements| {
-            engine_process_signals::dispatch_signals(
-                std::iter::once(SIGHUP),
-                &active,
-                &tx,
-                &logger,
-                requirements,
-            );
-        };
+        let reload =
+            |requirements| engine_process_signals::reload_config(&active, &tx, requirements);
 
         for rate in [44100, 48000] {
             let (ordinary, mut managed) = graph_documents(rate);
@@ -1847,45 +1835,48 @@ mod tests {
             let startup =
                 |requirements| engine::queue_initial_config(Some(path), &tx, requirements);
             assert!(startup(None).unwrap_err().to_string().contains("trusted"));
-            reload(None);
+            assert!(reload(None).unwrap_err().to_string().contains("trusted"));
             assert!(rx.is_empty());
 
-            let initial = startup(trusted);
-            // Change the file before reload. Each command must carry its own validated taps.
-            fs::write(&taps, "0.125\n").unwrap();
-            reload(trusted);
             if cfg!(any(feature = "threaded-alsa", camillafloat_f32)) {
                 let reason = if cfg!(feature = "threaded-alsa") {
                     "standard ALSA"
                 } else {
                     "f64"
                 };
-                assert!(initial.unwrap_err().to_string().contains(reason));
+                assert!(startup(trusted).unwrap_err().to_string().contains(reason));
+                assert!(reload(trusted).unwrap_err().to_string().contains(reason));
                 assert!(rx.is_empty());
                 continue;
             }
-            initial.unwrap();
-            managed["pipeline"][2]["name"] = json!("guard_4");
-            managed["filters"]["fir"]["parameters"]["filename"] =
+            let mut resolved = managed.clone();
+            resolved["pipeline"][2]["name"] = json!("guard_4");
+            resolved["filters"]["fir"]["parameters"]["filename"] =
                 json!(taps.canonicalize().unwrap());
-            let expected: crate::config::graph::Graph =
-                serde_json::from_value(managed.clone()).unwrap();
-            for coeffs in [&[0.5, -0.25][..], &[0.125]] {
+            let expected: crate::config::graph::Graph = serde_json::from_value(resolved).unwrap();
+            let receive = |coeffs: &[crate::CamillaFloat]| {
                 let ControllerMessage::ConfigChanged(conf, impulses) = rx.try_recv().unwrap()
                 else {
                     panic!("expected a configuration command");
                 };
                 assert_eq!(*conf, expected.config);
                 assert_eq!(impulses.get("fir").unwrap(), coeffs);
-            }
-            assert!(rx.is_empty());
+                assert!(rx.is_empty());
+            };
+            startup(trusted).unwrap();
+            // Change the file before inspecting the first command and reloading.
+            fs::write(&taps, "0.125\n").unwrap();
+            receive(&[0.5, -0.25]);
+            reload(trusted).unwrap();
+            receive(&[0.125]);
 
             let reject = |doc: &Value, reason: &str| {
                 write(doc);
                 let err = startup(trusted).unwrap_err();
                 assert!(err.to_string().contains(reason), "{err}");
                 assert!(rx.is_empty());
-                reload(trusted);
+                let err = reload(trusted).unwrap_err();
+                assert!(err.to_string().contains(reason), "{err}");
                 assert!(rx.is_empty(), "SIGHUP queued {reason}");
             };
             reject(&ordinary, "Missing required");

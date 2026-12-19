@@ -45,6 +45,20 @@ pub fn launch_process_signals_thread(
 }
 
 #[cfg(not(windows))]
+pub(crate) fn reload_config(
+    active_path: &Mutex<Option<String>>,
+    tx: &crossbeam_channel::Sender<ControllerMessage>,
+    requirements: Option<crate::config::graph::Requirements<'_>>,
+) -> crate::Res<()> {
+    let path = active_path
+        .lock()
+        .clone()
+        .ok_or("Config path not specified")?;
+    tx.try_send(crate::config::graph::file_candidate(&path, requirements)?)?;
+    Ok(())
+}
+
+#[cfg(not(windows))]
 fn monitor_signals(
     active_path_thread: Arc<Mutex<Option<String>>>,
     tx_command_thread: crossbeam_channel::Sender<ControllerMessage>,
@@ -53,42 +67,13 @@ fn monitor_signals(
     let mut sigs = vec![SIGHUP, SIGUSR1];
     sigs.extend(TERM_SIGNALS);
     let mut signals = SignalsInfo::<SignalOnly>::new(&sigs).unwrap();
-    dispatch_signals(
-        signals.forever(),
-        &active_path_thread,
-        &tx_command_thread,
-        &logger,
-        None,
-    );
-}
-
-#[cfg(not(windows))]
-pub(crate) fn dispatch_signals(
-    signals: impl Iterator<Item = i32>,
-    active_path: &Mutex<Option<String>>,
-    tx_command_thread: &crossbeam_channel::Sender<ControllerMessage>,
-    logger: &flexi_logger::LoggerHandle,
-    requirements: Option<crate::config::graph::Requirements<'_>>,
-) {
     let mut exit_requested = false;
-    for info in signals {
+    for info in &mut signals {
         debug!("Received signal: {info}");
         match info {
             SIGHUP => {
-                let path = active_path.lock().clone();
-                if let Some(path) = path {
-                    match crate::config::graph::file_candidate(&path, requirements) {
-                        Ok(command) => {
-                            if let Err(e) = tx_command_thread.try_send(command) {
-                                error!("Error sending reload message: {e}");
-                            }
-                        }
-                        Err(err) => {
-                            error!("Config error during reload: {err}");
-                        }
-                    };
-                } else {
-                    error!("Config path not specified, cannot reload");
+                if let Err(err) = reload_config(&active_path_thread, &tx_command_thread, None) {
+                    error!("Config reload failed: {err}");
                 }
             }
             SIGUSR1 => {

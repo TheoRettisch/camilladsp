@@ -100,10 +100,10 @@ pub(crate) fn file_candidate(
     path: &str,
     requirements: Option<Requirements<'_>>,
 ) -> Res<crate::ControllerMessage> {
+    let requirements = requirements.ok_or("Missing trusted protection requirements")?;
     let document = std::fs::read_to_string(path)
         .map_err(|err| format!("Could not read config file '{path}': {err}"))?;
     let graph = yaml_serde::from_str(&document)?;
-    let requirements = requirements.ok_or("Missing trusted protection requirements")?;
     let (binding, _plan) = Binding::admit(
         graph,
         Some(path),

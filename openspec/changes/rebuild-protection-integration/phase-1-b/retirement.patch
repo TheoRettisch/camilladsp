@@ -1,17 +1,37 @@
 --- a/dsp/src/protection/probe.rs
 +++ b/dsp/src/protection/probe.rs
-@@ -91,4 +91,10 @@
+@@ -67,5 +67,5 @@
+     let mut saved = None;
+     let mut fir = None;
+-    let recovery = RecoveryId {
++    let mut recovery = RecoveryId {
+         source: 1,
+         attempt: 8,
+@@ -76,5 +76,10 @@
+         match q["op"].as_str().unwrap_or("block") {
+             "publish" => capture::commit(),
+-            "bind" => dsp.bind_recovery(recovery),
++            "bind" => {
++                if let Some(owner) = q["owner"].as_u64() {
++                    recovery = RecoveryId { source: owner, attempt: q["attempt"].as_u64().unwrap() };
++                }
++                dsp.bind_recovery(recovery);
++            }
+             "save" => saved = dsp.incident().cloned(),
+             "reset" => row["applied"] = json!(dsp.reset(saved.as_ref().unwrap())),
+@@ -91,5 +96,10 @@
                  row["cool"] = json!(format!("{:?}", dsp.cool(interval)));
              }
-+            "retire" => {
-+                let plan = Plan::compile(dsp.plan().parameters().clone(), geometry, CalibrationId(1))?;
-+                dsp.install_after_retirement(plan)?;
-+                dsp.begin(Context::PreRelease);
-+                fir = None;
-+            }
-             "fir" => {
+-            "fir" => {
++            "fir" | "retire" => {
++                if q["op"] == "retire" {
++                    let plan = Plan::compile(dsp.plan().parameters().clone(), geometry, CalibrationId(1))?;
++                    dsp.install_after_retirement(plan)?;
++                    dsp.begin(Context::PreRelease);
++                }
                  let mut taps = vec![0.; q["delay"].as_u64().unwrap() as usize + 1];
-@@ -143,4 +149,10 @@
+                 taps[0] = 1.;
+@@ -143,4 +153,10 @@
                  row = json!({"input_mask":mask(&before),"output":format!("{out:?}"),
                      "output_mask":mask(&a),"unchanged":before==a});
 +                if q["qualification"] == true || q["pcm"] == true {
@@ -22,9 +42,37 @@
 +                }
                  if q["pcm"] == true || q["ignore"] == true {
                      row["sample"] = json!(a[0][37]);
+@@ -158,4 +174,7 @@
+         }
+         let o = dsp.observation();
++        if q["pcm"] == true {
++            row["recovery"] = json!(dsp.recovery.map(|r| [r.source, r.attempt]));
++        }
+         row["state"] = json!({"end":o.end(),"floor":o.floor(),"credit":o.healthy_frames(),
+             "baseline":o.baseline_end(),"ready":o.ready(),"veto":o.veto(),"reset":o.reset().0,
 --- a/dsp.py
 +++ b/dsp.py
-@@ -86,5 +86,59 @@
+@@ -47,5 +47,5 @@
+
+ class DSP:
+-    def __init__(self, rate, binding, incarnation=1, normal=False):
++    def __init__(self, rate, binding, incarnation=1, normal=False, probe="probe"):
+         self.rate, self.binding, self.inc = rate, binding, incarnation
+         fd = os.memfd_create("B3", os.MFD_ALLOW_SEALING | os.MFD_CLOEXEC)
+@@ -53,5 +53,5 @@
+         fcntl.fcntl(fd, fcntl.F_ADD_SEALS, fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_GROW)
+         self.child = subprocess.Popen(
+-            ["target/debug/probe"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, pass_fds=(fd,)
++            [f"target/debug/{probe}"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, pass_fds=(fd,)
+         )
+         self.plan = self.step(
+@@ -80,4 +80,5 @@
+         self.state = self.step("bind")
+         self.period = 1
++        self.owner = 1
+
+     @property
+@@ -86,5 +87,64 @@
 
      def epoch(self):
 -        return self.inc, self.binding, self.rate, 2, 3, self.reset, self.attempt, 10, "standard"
@@ -41,11 +89,12 @@
 +        )
 +
 +    def disconnect(self):
++        self.owner = None
 +        self.open_floor = self.candidate = None
 +        self.observing = False
 +        self.state = self.step("gap")
 +
-+    def retire(self, evidence, now, queue, partial):
++    def retire(self, evidence, now, queue, partial, delay):
 +        # Supplied external bounds, not a local inference from WAV samples or timeouts.
 +        f = evidence
 +        require(
@@ -54,11 +103,12 @@
 +            and not self.candidate
 +            and not self.trip
 +            and self.period == 1
-+            and f["old"] == [self.inc, 2, 3, self.attempt, 12, 14],
++            and f["old"] == [*self.epoch(), 12, 14],
 +            "binding",
 +        )
 +        require(
 +            f["inhibited"]
++            and f["reconstruction_authorized"]
 +            and f["exclusive"]
 +            and f["settled"]
 +            and f["disposed"]
@@ -72,19 +122,32 @@
 +            "unbounded last effect",
 +        )
 +        require(
-+            f["qualified_owner"] and (not f["lost_owner"] or f["owner"] == 2),
++            f["qualified_owner"]
++            and f["owner"] == (2 if self.owner is None else self.owner)
++            and f["protection_continuous"],
 +            "missing qualified Watchdog",
 +        )
++        self.state = self.step("retire", delay=delay)
 +        queue.clear()
 +        partial.clear()
-+        self.state = self.step("retire")
 +        self.period += 1
 +        self.retry = True
 +        self.last = self.result = self.processing_until = None
-+        if f["lost_owner"]:
++        if self.owner is None:
 +            self.tx = self.rx = 0
++        self.owner = f["owner"]
 
      def step(self, op="block", **kw):
+@@ -202,5 +262,8 @@
+                 self.obs += 1
+                 self.state = self.step("observe")
+-                self.step("bind")
++                if self.period > 1:
++                    self.step("bind", owner=self.owner, attempt=self.attempt)
++                else:
++                    self.step("bind")
+                 self.processing_until = None
+                 self.observing = True
 --- a/CamillaWatchdog/evidence/phase-1-w-protocol-2026-12-17/endpoint.py
 +++ b/CamillaWatchdog/evidence/phase-1-w-protocol-2026-12-17/endpoint.py
 @@ -421,5 +421,7 @@
@@ -125,7 +188,7 @@
              return self.request(t, **data)
 --- a/run.py
 +++ b/run.py
-@@ -29,9 +29,21 @@
+@@ -29,16 +29,11 @@
 
  class Trial:
 -    def __init__(self, rate, case, variant, b=2, inc=1, normal=False, alter=None):
@@ -134,35 +197,37 @@
 -        self.trial = dict(rate=rate, case=case, variant=variant, binding=[b, inc, 2, 3])
 +        self.trial = dict(rate=rate, case=case, variant=variant, binding=[b, inc, 2, 3], **labels)
          self.observer_attempt = INPUT["stream"]["attempt"]
-         self.d = DSP(rate, b, inc, normal)
+-        self.d = DSP(rate, b, inc, normal)
+-        self.w = subprocess.Popen(
+-            [sys.executable, "-B", PEER / "endpoint.py", str(self.d.reader)],
+-            stdin=subprocess.PIPE,
+-            stdout=subprocess.PIPE,
+-            pass_fds=(self.d.reader,),
+-        )
+-        self.now = T
++        self.d = DSP(rate, b, inc, normal, "recovery" if "fixture" in labels else "probe")
 +        self.launch()
 +        self.now = start
-+        self.index = 0
-+        self.durations = []
-+        setup = dict(rate=rate, binding=b, inc=inc, plan=self.d.plan)
-+        if alter:
-+            alter(setup)
-+        self.setup = self.call("setup", start, setup=setup, guard=CFG["guard_ns"])
-+        self.event("binding", self.setup, role="W")
-+        self.base = None
-+
-+    def launch(self):
-         self.w = subprocess.Popen(
-             [sys.executable, "-B", PEER / "endpoint.py", str(self.d.reader)],
-@@ -40,13 +52,4 @@
-             pass_fds=(self.d.reader,),
-         )
--        self.now = T
--        self.index = 0
--        self.durations = []
--        setup = dict(rate=rate, binding=b, inc=inc, plan=self.d.plan)
--        if alter:
--            alter(setup)
+         self.index = 0
+         self.durations = []
+@@ -46,8 +41,16 @@
+         if alter:
+             alter(setup)
 -        self.setup = self.call("setup", T, setup=setup, guard=CFG["guard_ns"])
--        self.event("binding", self.setup, role="W")
--        self.base = None
++        self.setup = self.call("setup", start, setup=setup, guard=CFG["guard_ns"])
+         self.event("binding", self.setup, role="W")
+         self.base = None
 
++    def launch(self):
++        self.w = subprocess.Popen(
++            [sys.executable, "-B", PEER / "endpoint.py", str(self.d.reader)],
++            stdin=subprocess.PIPE,
++            stdout=subprocess.PIPE,
++            pass_fds=(self.d.reader,),
++        )
++
      @property
+     def key(self):
 @@ -108,8 +111,9 @@
 
      def close(self):
@@ -210,7 +275,7 @@
      rows.close()
 --- a/admission.py
 +++ b/admission.py
-@@ -411,2 +411,214 @@
+@@ -411,2 +411,220 @@
                          forwarded=marker["out4"][0],
                      )
 +
@@ -224,10 +289,12 @@
 +        forks += [("inflight", "unknown", "unsettled")]
 +        forks += [
 +            ("inflight", "prefix17", f)
-+            for f in ("unbounded", "access", "equal", "stale", "no-inhibit", "complete")
++            for f in ("unbounded", "access", "equal", "stale", "no-inhibit",
++                      "no-controller", "complete")
 +        ]
 +        if case == "python":
-+            forks.append(("inflight", "prefix17", "no-replacement"))
++            forks.extend(("inflight", "prefix17", f)
++                         for f in ("no-replacement", "old-owner", "hidden-loss"))
 +        for variant, outcome, fixture in forks:
 +            for control in (True, False):
 +                labels = dict(
@@ -314,7 +381,10 @@
 +            interval=[notice, max(notice, x.now)],
 +        )
 +    # Inject a possible capture separately. Do not equate any device cursors.
-+    q = [[4, i, (i + 1) / 65536] for i in range(17)]
++    # Distinguish the first and last suffix frames from the numbered prefix.
++    offered = [[4, i, (i + 1) / 65536] for i in range(17)]
++    offered.extend([[4, 17, -1 / 65536], [4, 255, -2 / 65536]])
++    q = [entry for entry in offered if count and entry[1] < count]
 +    at = t + 16 * MS
 +    if control and count:
 +        r = d.block(at, put=q, pcm=True)
@@ -342,8 +412,9 @@
 +    )
 +    now = t + 20 * MS
 +    facts = dict(
-+        old=[1, 2, 3, 8, 12, 14],
++        old=[1, 5, x.rate, 2, 3, 4, 8, 10, "standard", 12, 14],
 +        inhibited=fixture != "no-inhibit",
++        reconstruction_authorized=fixture != "no-controller",
 +        exclusive=fixture != "access",
 +        settled=True,
 +        disposed=True,
@@ -352,8 +423,8 @@
 +        evidence_retired=True,
 +        last_effect=t + 17 * MS,
 +        capture_disposal=t + 19 * MS,
-+        lost_owner=watch_lost,
-+        owner=2 if watch_lost else 1,
++        owner=2 if watch_lost and fixture != "old-owner" else 1,
++        protection_continuous=fixture != "hidden-loss",
 +        qualified_owner=fixture != "no-replacement",
 +    )
 +    if fixture == "unbounded":
@@ -366,12 +437,11 @@
 +    x.now = now
 +    old = d.last
 +    try:
-+        d.retire(facts, now, queue, partial)
++        d.retire(facts, now, queue, partial, delay)
 +    except ValueError as exc:
 +        x.event("refused", str(exc), source=now, open=d.open, peer=x.w.poll() is None)
 +        sink.summary()
 +        return
-+    d.step("fir", delay=delay)
 +    x.trial["binding"] = [5, 1, 3, 4]
 +    x.trial["destination"] = 15
 +    x.trial["demand"] = None
@@ -406,7 +476,8 @@
 +    x.simple(2, guard + MS)
 +    x.base = guard + 4 * MS
 +    x.window(1 + d.plan["required"] // 256, True, queue + partial)
-+    _, row = x.decisive(dict(put=[[0, 37, 0.01]], pcm=True))
++    # No music or test tone on the new destination before release and a fresh Play.
++    _, row = x.decisive(dict(pcm=True))
 +    new = Sink(x)
 +    new.end = new.paid = new.consumed = 16384
 +    new.offer(new.stage(row, x.now), x.now, 256)
@@ -430,7 +501,7 @@
 @@ -1,3 +1,6 @@
  {
 +  "loss_ns":{"gap":1010050000,"inflight":1010200000,"before":1009950000,"at-auth":1010000000,"at-dispatch":1010100000,"accepted":1010350000},
-+  "refusal":{"unbounded":"unbounded last effect","equal":"unbounded last effect","access":"incomplete retirement","stale":"binding","no-inhibit":"incomplete retirement","no-replacement":"missing qualified Watchdog"},
++  "refusal":{"unbounded":"unbounded last effect","equal":"unbounded last effect","access":"incomplete retirement","stale":"binding","no-inhibit":"incomplete retirement","no-controller":"incomplete retirement","no-replacement":"missing qualified Watchdog","old-owner":"missing qualified Watchdog","hidden-loss":"missing qualified Watchdog"},
 +  "marker_first":{"queued":1536,"partial":1656,"retained":{"44100":89856,"48000":97536}},
    "44100":{"u":3188675736,"parity_u":3014526077,"start":88576,"excursion":96461,"ceiling":1808},
    "48000":{"u":3011333333,"parity_u":3011333333,"start":96256,"excursion":96479,"ceiling":1968},
@@ -462,7 +533,7 @@
 +            assert dirty["disposition"]==[[first-dirty["frames"][0]+i-start,i] for i in range(start,18)]
              assert one("marker", v, "qualification-marker") == 17 / 65536
          if v == "cleared":
-@@ -401,4 +411,205 @@
+@@ -401,4 +411,237 @@
 
 
 -for rate in (44100, 48000):
@@ -479,7 +550,7 @@
 +        forks.update(
 +            ("inflight", "prefix17", f)
 +            for f in [*reasons, "complete"]
-+            if case == "python" or f != "no-replacement"
++            if case == "python" or f not in ("no-replacement", "old-owner", "hidden-loss")
 +        )
 +        assert {k[2] for k in cases if k[1] == case} == {
 +            (*f, c) for f in forks for c in (True, False)
@@ -518,7 +589,16 @@
 +        if counted == 17:
 +            assert writer["cancelled"] == [273, 512]
 +            assert writer["source_debit"] == ([0, 17] if case == "python" else [256, 273])
++            assert writer["cancelled_source"] == ([17, 256] if case == "python" else [273, 512])
++        else:
++            assert writer["cancelled"] is None and writer["cancelled_source"] is None
++            assert writer["source_debit"] == (writer["source"] if counted else None)
++        assert writer["possible"] == [256, 273 if counted == 17 else 512]
++        assert writer["quarantine"] == (None if counted else [256, 512])
 +        offers = [r["disposition"] for r in rows("offer")]
++        assert len(offers) == len(pcm[k]) and not rows("denied")
++        for offer, data in zip(offers, pcm[k]):
++            assert len(data) == 256 * 72 and sha256(data).hexdigest() == offer["sha256"]
 +        assert offers[0]["accepted"] == [8192, 8448]
 +        assert offers[0]["dsp_first"] == 768 and offers[0]["epoch"][3:7] == [2, 3, 4, 8]
 +        assert bool(any(pcm[k][0])) == (case == "manager")
@@ -527,12 +607,14 @@
 +            assert len(offers) == 2 and offers[1]["accepted"] == [8448, 8704]
 +            assert offers[1]["dsp_first"] == 1024
 +            data = pcm[k][1]
-+            for i in range(17):
++            samples = {i: 128 * (i + 1) for i in range(17)}
++            if counted == 256:
++                samples.update({17: -128, 255: -256})
++            for i in range(256):
 +                at = 72 * i + 12
-+                assert (
-+                    abs(int.from_bytes(data[at : at + 3], "little", signed=True) - 128 * (i + 1))
-+                    <= 1
-+                )
++                assert not any(data[72 * i : at] + data[at + 3 : 72 * (i + 1)])
++                actual = int.from_bytes(data[at : at + 3], "little", signed=True)
++                assert abs(actual - samples.get(i, 0)) <= int(i in samples)
 +            assert one("boundary")["frozen"] is None
 +            assert not rows("fence") and not rows("refused")
 +            verdict = "useful"
@@ -543,7 +625,8 @@
 +            if fixture == "complete":
 +                assert len(offers) == 3 and not rows("refused")
 +                proof = one("external")
-+                assert proof["old"] == [1, 2, 3, 8, 12, 14]
++                assert proof["old"] == [*offers[0]["epoch"], 12, 14]
++                assert proof["owner"] == (2 if case == "python" else 1)
 +                assert (
 +                    proof["last_effect"]
 +                    < proof["capture_disposal"]
@@ -553,6 +636,8 @@
 +                    proof[k]
 +                    for k in (
 +                        "inhibited",
++                        "reconstruction_authorized",
++                        "protection_continuous",
 +                        "exclusive",
 +                        "settled",
 +                        "disposed",
@@ -566,12 +651,19 @@
 +                assert [r["demand"] for r in rows("offer")] == [12, None, 13]
 +                assert history[-1]["watchdog"] == (2 if case == "python" else 1)
 +                prior = one("input")
-+                assert len(prior["queued"]) == 5 and len(prior["partial"]) == 4
++                assert prior["delay"] == 1024
++                assert prior["queued"] == [[4, i, (i + 1) / 65536] for i in range(8, 13)]
++                assert prior["partial"] == [[4, i, (i + 1) / 65536] for i in range(13, 17)]
 +                assert prior["block"]["output"] == "Silence" and not prior["block"]["output_mask"]
 +                assert all(
 +                    math.isclose(v, (i + 1) / 65536)
 +                    for i, v in enumerate(prior["block"]["in4"][:8])
 +                )
++                # Require clean samples even if the driver reports both input stores empty.
++                assert not rows("old-samples")
++                reopened = rows("assessment")[-1]["disposition"]
++                assert not reopened["markers"] and reopened["state"]["ready"]
++                assert one("qualification-marker") == 0
 +                clean = one("rebuilt")
 +                assert clean["held"] and not clean["queue"] and not clean["partial"]
 +                powers = prior["block"]["power"]
@@ -590,12 +682,12 @@
 +                    dict(credit=0, end=1536),
 +                    dict(credit=512, end=2048),
 +                ]
-+                assert not rows("old-samples") and one("qualification-marker") == 0
++                assert reopened["recovery"] == [proof["owner"], 9]
 +                assert one("snapshot")["open"] and one("snapshot")["attempt"] == 9
 +                assert [a["epoch"][3:7] for a in offers[1:]] == [[3, 4, 4, 9]] * 2
 +                assert [a["dsp_first"] for a in offers[1:]] == [2048, 2304]
 +                assert [a["accepted"] for a in offers[1:]] == [[16384, 16640], [16640, 16896]]
-+                for i, sample in enumerate([0.01, 0.02], 1):
++                for i, sample in enumerate([0.0, 0.02], 1):
 +                    block = bytearray(256 * 72)
 +                    block[37 * 72 : 37 * 72 + 3] = int(sample * 2**23).to_bytes(3, "little")
 +                    assert pcm[k][i] == block
@@ -663,6 +755,17 @@
 +            successor=history[-1]["binding"] if verdict == "clean" else None,
 +            control_interrupted=control and counted is not None and verdict != "useful",
 +        )
++        if verdict == "clean":
++            record.update(
++                queued=prior["queued"],
++                partial=prior["partial"],
++                power_before=powers,
++                power_after=clean["state"]["power"],
++                qualification=[r["disposition"] for r in rows("window")[-2:]],
++                qualification_peak=one("qualification-marker"),
++                recovery=reopened["recovery"],
++                play=play,
++            )
 +        print(json.dumps(record, separators=(",", ":")), file=matrix)
 +
 +
@@ -672,7 +775,7 @@
 +        compare(rate)
 --- /dev/null
 +++ b/compare.sh
-@@ -0,0 +1,25 @@
+@@ -0,0 +1,28 @@
 +set -euo pipefail
 +export CARGO_NET_OFFLINE=true CARGO_PROFILE_DEV_DEBUG=0 PYTHONDONTWRITEBYTECODE=1
 +unset PYTHONOPTIMIZE
@@ -686,28 +789,32 @@
 +cp "$p"/{admission,dsp,run,score,faults}.py "$p"/{inputs,expected}.json "$out/"
 +cd "$out"
 +export CARGO_TARGET_DIR="$out/target"
-+# The export already includes the historical probe. Apply only the scratch detector hooks.
-+sed -e '/^@@ -2000/,/^--- a\/src\/protection\/incident.rs/{ /^--- a\/src\/protection\/incident.rs/!d; }' \
-+    -e '/^--- a\/src\/protection\/probe.rs/,$d' "$p/engine.patch" | (cd dsp && patch -F0 -p1)
 +printf 'mod capture;\npub mod probe;\n' >> dsp/src/protection.rs
 +patch -F0 -p1 < "$p/retirement.patch"
++# Crash comparisons use the checkout detector without the historical incident hooks.
++(cd dsp && cargo build --frozen --bin probe)
++cp target/debug/probe target/debug/recovery
++# Only the historical exchange needs the retained report instrumentation.
++sed -e '/^@@ -2000/,/^--- a\/src\/protection\/incident.rs/{ /^--- a\/src\/protection\/incident.rs/!d; }' \
++    -e '/^--- a\/src\/protection\/probe.rs/,$d' "$p/engine.patch" | (cd dsp && patch -F0 -p1)
 +(cd dsp && cargo build --frozen --bin probe)
 +python3 -B run.py
 +python3 -B faults.py > capture/faults.ndjson
 +python3 -B score.py > capture/scores.ndjson
-+sha256sum target/debug/probe > capture/binary.sha256
++sha256sum target/debug/{probe,recovery} > capture/binary.sha256
 +for f in 44100.page 48000.page faults.ndjson; do cmp "$base/capture/$f" "capture/$f"; done
 +wc -l capture/{events,scores,comparison}.ndjson
 --- /dev/null
 +++ b/callers.sh
-@@ -0,0 +1,124 @@
-+set -eu
+@@ -0,0 +1,163 @@
++set -euo pipefail
++unset PYTHONOPTIMIZE
 +d=openspec/changes/rebuild-protection-integration
 +root=$PWD
 +out=$1
 +export CARGO_PROFILE_DEV_DEBUG=0 CARGO_TARGET_DIR="$out/call-target" PYTHONDONTWRITEBYTECODE=1
 +mkdir -p "$out/call/pair"
-+sed -n '183,219p' "$d/graph-validation.md" | sed "s@^a=../@a=$PWD/../@" | (out="$out/call/pair" bash)
++sed -n '/^a=\.\.\/CarmillaBackend\/\.n100\/p0-recovery-20261213\/installed\/etc\/camilladsp$/,/^PY$/p' "$d/graph-validation.md" | sed "s@^a=../@a=$PWD/../@" | (out="$out/call/pair" bash)
 +cd "$out/call"
 +python3 - <<'PY'
 +import json,pathlib,yaml
@@ -736,7 +843,10 @@
 +  mkdir "$version"
 +  git -C "$root" archive b097f1c | tar xf - -C "$version"
 +  cp "$root/Cargo.lock" "$version/"
-+  if [ "$version" = current ]; then cp -a "$root/src/." "$version/src/"; fi
++  if [ "$version" = current ]; then
++    cp -a "$root/src/." "$version/src/"
++    cp -a "$root/camilladsp-schema/src/." "$version/camilladsp-schema/src/"
++  fi
 +  cd "$version"
 +  python3 - <<'PY'
 +from pathlib import Path
@@ -744,17 +854,43 @@
 +req=yaml.safe_load(Path('testdata/protection-parity.yml').read_text())['processors']['protection']['parameters']
 +for k in ['activity','routing_sha256']:del req[k]
 +Path('src/required.json').write_text(json.dumps(req,sort_keys=True))
++# Only supply the missing independent inventory in the private export.
++def supply(source, call, caller):
++    if call not in source:
++        assert 'Requirements' not in source
++        return source
++    arg = 'std::env::var_os("TRUST_'+caller+'").map(|_| crate::config::graph::Requirements { calibration: crate::protection::CalibrationId(1), targets: &required })'
++    pos=source.index(call)
++    start=source.rindex('\n',0,pos)
++    return (source[:start]+'\n let required = serde_json::from_str(include_str!("required.json")).unwrap();'+source[start:]).replace(call,call.replace('None',arg))
 +p=Path("src/engine_process_signals.rs")
-+s=p.read_text().replace('fn monitor_signals(', 'pub(crate) fn monitor_signals(')
-+s=s.replace('let mut signals = SignalsInfo::<SignalOnly>::new(&sigs).unwrap();','let mut signals = std::iter::once(SIGHUP);')
-+s=s.replace('signals.forever(),','signals.into_iter(),').replace('&logger,\n        None,','&logger,\n        Some(crate::config::graph::Requirements { calibration: crate::protection::CalibrationId(1), targets: &serde_json::from_str(include_str!("required.json")).unwrap() }),')
-+p.write_text(s)
++s=supply(p.read_text(), 'reload_config(&active_path_thread, &tx_command_thread, None)', 'RELOAD')
++s=s.replace('fn monitor_signals(', 'pub(crate) fn monitor_signals(')
++registration='let mut signals = SignalsInfo::<SignalOnly>::new(&sigs).unwrap();'
++assert s.count(registration)==1
++p.write_text(s.replace(registration,'let mut signals = std::iter::once(SIGHUP);'))
 +p=Path("src/engine.rs")
-+s=p.read_text().replace('configname.as_deref(), &tx_command, None)', 'configname.as_deref(), &tx_command, Some(config::graph::Requirements { calibration: crate::protection::CalibrationId(1), targets: &serde_json::from_str(include_str!("required.json")).unwrap() }))')
-+s=s.replace('    let active_config_path = Arc::new(Mutex::new(configname));',r'''
-+    let capture = |caller: &str| {
++s=supply(p.read_text(), 'queue_initial_config(configname.as_deref(), &tx_command, None)', 'START')
++begin=s.index('    let (tx_command, rx_command) = crossbeam_channel::bounded(10);')
++begin=s.index('\n',begin)
++launch='    launch_process_signals_thread(active_config_path.clone(), tx_command.clone(), logger);'
++end=s.index(launch,begin)
++assert s[begin:end].count('return EXIT_BAD_CONFIG;')==1
++startup=s[begin:end].replace('return EXIT_BAD_CONFIG;', 'capture("startup", configname.as_deref().unwrap()); return EXIT_BAD_CONFIG;')
++s=s[:begin]+r'''
++    let capture = |caller: &str, path: &str| {
 +        let config = match rx_command.try_recv() {
 +            Ok(ControllerMessage::ConfigChanged(cfg, cache)) => {
++                // Independent upstream resolution, with just the known guard step set aside.
++                let graph: config::graph::Graph =
++                    yaml_serde::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
++                let mut expected = graph.config;
++                let guard = graph.protection.map(|_| expected.pipeline.as_mut().unwrap().pop().unwrap());
++                config::validate_config(&mut expected, Some(path)).unwrap();
++                if let Some(step) = guard {
++                    expected.pipeline.as_mut().unwrap().push(step);
++                }
++                assert_eq!(*cfg, expected);
 +                let mut taps = serde_json::json!({});
 +                for name in ["mid_hp", "mid_lp", "sub_lp", "tweeter_hp"] {
 +                    if let Some(t) = cache.get(name) {
@@ -772,13 +908,13 @@
 +        assert!(rx_command.is_empty());
 +        println!("{}",serde_json::json!({"caller":caller,"observed":config}));
 +    };
-+    capture("startup");
-+    let active = Arc::new(Mutex::new(Some(std::env::var("RELOAD").unwrap())));
-+    crate::engine_process_signals::monitor_signals(active,tx_command.clone(),logger.clone());
-+    capture("SIGHUP");
-+    return EXIT_OK;
-+    let active_config_path = Arc::new(Mutex::new(configname));''')
-+assert 'capture("SIGHUP");' in s
++''' + startup + r'''
++    capture("startup", active_config_path.lock().as_deref().unwrap());
++    let reload = std::env::var("RELOAD").unwrap();
++    *active_config_path.lock() = Some(reload.clone());
++    crate::engine_process_signals::monitor_signals(active_config_path,tx_command.clone(),logger.clone());
++    capture("SIGHUP", &reload);
++    return EXIT_OK;''' + s[end+len(launch):]
 +p.write_text(s)
 +PY
 +  cargo build --frozen --bin camilladsp > build.log 2>&1
@@ -789,33 +925,42 @@
 +import json,pathlib,subprocess,sys,os,hashlib
 +root=pathlib.Path(sys.argv[1])
 +a=root.parent/'CarmillaBackend/.n100/p0-recovery-20261213/installed/etc/camilladsp'
-+def run(ver,rate,start,hup,options=()):
++def run(ver,rate,start,hup,options=(),trust=(True,True)):
 +    path=lambda name: str((pathlib.Path('pair')/f'{name}-{rate}.yml').resolve())
-+    p=subprocess.run(['./camilladsp',*options,path(start)],cwd=ver,env=dict(os.environ,RELOAD=path(hup)),capture_output=True,timeout=10)
-+    r=dict(rate=rate,role='D',case='files',variant=ver,attempt=8,start=start,hup=hup,options=options,status=p.returncode,rows=[])
-+    if p.returncode==0:
-+        for msg in map(json.loads,p.stdout.splitlines()):
-+            c=msg['caller']
-+            if msg['observed']:
-+                data=(pathlib.Path(ver)/(c+'.json')).read_bytes()
-+                msg["sorted_config_sha256"]=hashlib.sha256(json.dumps(json.loads(data),sort_keys=True,separators=(",",":")).encode()).hexdigest()
-+                conf=json.loads(data)
-+                expected=json.loads(pathlib.Path(path(start if c=='startup' else hup)).read_bytes())
-+                if not options:assert conf['pipeline']==expected['pipeline']
-+                if rate==44100:
-+                    assert msg['observed']['size']==4
-+                    for n in ('mid_hp','mid_lp','sub_lp','tweeter_hp'):
-+                        taps=(pathlib.Path(ver)/(c+'.'+n)).read_bytes()
-+                        assert taps==(a/'coeffs/44100'/(n+'.raw')).read_bytes()
-+                else: assert not msg['observed']['size']
-+            r['rows'].append(msg)
-+    elif p.returncode!=101: raise ValueError([p.returncode,p.stderr[-500:]])
++    env=dict(os.environ,RELOAD=path(hup))
++    for k,v in zip(('TRUST_START','TRUST_RELOAD'),trust):
++        env.pop(k,None)
++        if v and ver=='current':env[k]='1'
++    p=subprocess.run(['./camilladsp',*options,path(start)],cwd=ver,env=env,capture_output=True,timeout=10)
++    r=dict(rate=rate,role='D',case='files',variant=ver,start=start,hup=hup,options=options,status=p.returncode,rows=[])
++    if ver=='current': r['trusted']=trust
++    assert p.returncode in (0,101),p.stderr[-500:]
++    for msg in map(json.loads,p.stdout.splitlines()):
++        c=msg['caller']
++        if msg['observed']:
++            data=(pathlib.Path(ver)/(c+'.json')).read_bytes()
++            msg["sorted_config_sha256"]=hashlib.sha256(json.dumps(json.loads(data),sort_keys=True,separators=(",",":")).encode()).hexdigest()
++            assert msg['observed']['rate']==(44100 if options else rate)
++            if rate==44100:
++                assert msg['observed']['size']==4
++                for n in ('mid_hp','mid_lp','sub_lp','tweeter_hp'):
++                    taps=(pathlib.Path(ver)/(c+'.'+n)).read_bytes()
++                    assert taps==(a/'coeffs/44100'/(n+'.raw')).read_bytes()
++            else: assert not msg['observed']['size']
++        r['rows'].append(msg)
++    # Rust panics can also exit 101. Demand a receiver observation on the error path.
++    if p.returncode==101:
++        assert r['rows']==[dict(caller='startup',observed=None)],(r,p.stderr[-500:])
++    else:
++        assert [m['caller'] for m in r['rows']]==['startup','SIGHUP'] and r['rows'][0]['observed']
 +    print(json.dumps(r,separators=(',',':')),flush=True)
 +    return r
 +for rate in (44100,48000):
 +    assert all(m['observed'] for m in run('before',rate,'ordinary','ordinary')['rows'])
 +    assert run('before',rate,'ordinary','prepared')['rows'][1]['observed'] is None
 +    assert run('before',rate,'prepared','prepared')['status']==101
++    assert run('current',rate,'prepared','prepared',trust=(False,False))['status']==101
++    assert run('current',rate,'prepared','prepared',trust=(True,False))['rows'][1]['observed'] is None
 +    startup,reload=run('current',rate,'prepared','prepared')['rows']
 +    assert startup['sorted_config_sha256']==reload['sorted_config_sha256'] and startup['observed']['rate']==rate
 +    for name in ('ordinary','signal','missing','coverage','bypass','duplicate','nonfinal','width','capacity','identity','disabled','null'):
