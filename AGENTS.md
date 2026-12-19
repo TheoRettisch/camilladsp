@@ -5,7 +5,13 @@ device, runs it through a pipeline of filters, mixers and processors defined in 
 plays the result on another device in realtime. A websocket server allows monitoring and control,
 and the GUI and other tools rely on it.
 
-This fork adds Carmilla speaker protection. Keep ordinary CamillaDSP behaviour and build options.
+This fork serves Carmilla exclusively. Require Watchdog-managed protection on standard ALSA for
+every executable playback graph, including inhibited checkout. Reject unprotected and signal-only
+playback. Keep the device-free detector, offline validation and useful upstream comparisons.
+
+Keep upstream fixes easy to adopt. Reuse the processing engine, faders, startup barrier and standard
+ALSA loop wherever practical. Isolate protection logic and keep changes to upstream files small and
+independently reviewable. Leave threaded ALSA source untouched.
 
 ## Rust
 
@@ -21,7 +27,7 @@ read [Real-time processing](RUST-GUIDE.md#real-time-processing).
 ## Project layout
 
 - `src/filters/`, `src/processors/`, `src/mixer.rs`: the DSP.
-- `src/protection.rs` and `src/protection/` implement the standalone signal engine.
+- `src/protection.rs` and `src/protection/` implement the device-free signal engine.
 - `src/*_backend/`: audio backends. `src/utils/`: shared helpers for resampling, sample format
   conversion, timing and rate adjust. Check these before backend-specific code.
 - `camilladsp-schema/`: config types, validation and the websocket protocol. It is a separate crate,
@@ -47,14 +53,14 @@ read [Real-time processing](RUST-GUIDE.md#real-time-processing).
 
 ## Breaking changes
 
-CamillaDSP has many existing users, and every breaking change has a real cost for them. Configs need
-updating, and scripts and tools that use the websocket API or the crates stop working.
+The owner has approved mandatory managed playback, including rejection of unsupported graphs and
+backends and removal of independent protection reset. General-purpose playback compatibility is
+out of scope. Preserve upstream interfaces and processing behaviour outside the approved changes.
 
 - Do not rename, restructure or change existing behaviour just because the result would be nicer or
   more consistent.
-- If possible, make new config properties optional, with a default that keeps the existing
-  behaviour.
-- Agree on breaking changes with the user first.
+- Prefer compatible defaults for optional properties. No omission or default may weaken protection.
+- Agree on further breaking changes with the user first, subject to the Rust API exception below.
 
 ### Carmilla protection API exception
 
@@ -73,11 +79,10 @@ contract.
 ## Code
 
 - Read the surrounding code first and match it: structure, naming, comment density, idiom.
-- The backends are being brought closer together, with more shared code and traits. A change to one
-  backend must not take it further from the others. A fix for something that is not specific to
-  one device API, such as rate adjust, buffer levels or pause and stall handling, goes in the
-  shared helpers in `src/utils/` and is used by all backends. Keep backend-specific code for real
-  quirks of that API, with a comment saying which quirk it is.
+- Use the shared helpers in `src/utils/` for common fixes to rate adjust, buffer levels, pause and
+  stall handling. Document device API quirks where they occur. Keep the hooks for protected PCM
+  submission and consumption in standard ALSA. Reject unsupported playback before activation
+  without fallback.
 - Keep allocation, deallocation and locks out of per-chunk filter, processor, mixer and detector
   paths. Prepare buffers at construction or during configuration updates off the audio path.
 - In ordinary DSP, run setup and coefficient math in `f64`, process in `CamillaFloat` and use
@@ -92,14 +97,21 @@ contract.
 
 ## Carmilla protection
 
-Before changing protection or protected playback transitions, read the
+Before changing protection, graph admission or playback transitions, read the
 [Carmilla rules](RUST-GUIDE.md#carmilla-protection) and the affected specification.
 
+- Require exactly one enabled final guard after all processing and gains. Check the resolved graph
+  on every load, edit, restart and recovery. Reject invalid edits without replacing the installed
+  graph. Stop never permits a downgrade.
 - Keep detector arithmetic in `f64` even in a `camillafloat_f32` build. Preserve shape, non-finite
   and numerical fault checks on every lane, including lanes without a configured target.
-- CamillaDSP detects hazards, contains output locally and reports evidence. Detector readiness
-  cannot release a managed hold or authorise hardware playback. Keep deployment and hardware
-  policy outside the signal engine.
+- CamillaDSP contains hazards locally and reports evidence. Require complete assessment of every
+  output, verified conversion and authorisation of the exact immutable PCM before submitting signal.
+  Keep deployment and hardware policy outside the signal engine.
+- Start every run held. Only Watchdog issues HOLD, OBSERVE, OPEN and RESET. Detector readiness
+  grants no release. Loss of authority or RESET leaves output held until a fresh valid OPEN.
+  Preserve WebSocket configuration, volume and mute controls and read-only protection diagnostics.
+  Never add a WebSocket protection command.
 
 ## Tests and validation
 

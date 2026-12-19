@@ -35,8 +35,9 @@ and required timing and resource bounds. Keep the implementation simple enough t
 - Reuse existing facilities before adding traits, generics, macros, dependencies or configuration.
   Keep names consistent across code, tests and diagnostics. Document non-obvious guarantees and
   failure modes where they are enforced.
-- Preserve public APIs, wire formats, features and the supported toolchain. For performance work,
-  compare equivalent inputs and builds. Measure the relevant costs, including copies and contention.
+- Follow the [compatibility rules](AGENTS.md#breaking-changes) for public APIs, wire formats and
+  features. Preserve the supported toolchain. For performance work, compare equivalent inputs and
+  builds. Measure the relevant costs, including copies and contention.
 
 ## Handle failure and concurrency
 
@@ -79,8 +80,10 @@ and required timing and resource bounds. Keep the implementation simple enough t
   `cargo fmt --all -- --check` and treats warnings as errors with
   `cargo clippy --workspace -- -D warnings`. Keep lint exceptions narrow and justified.
 - Test affected configurations separately. Linux CI runs `cargo test --workspace` once each with
-  `--features pipewire-backend` and `--features debug,secure-websocket`. For ALSA changes, cover
-  both [standard and threaded builds](.github/workflows/e2e_alsa.yml).
+  `--features pipewire-backend` and `--features debug,secure-websocket`. Retain useful upstream
+  comparisons across [both ALSA builds](.github/workflows/e2e_alsa.yml). For Carmilla playback,
+  verify managed operation on standard ALSA and rejection before activation on threaded and other
+  unsupported builds. Report any mismatch with existing CI expectations.
 - Sample precision is a rustc cfg. For sample arithmetic changes run both commands below.
 
 ```sh
@@ -102,29 +105,52 @@ cargo test -p camilladsp-schema --features utoipa --test ws_docs
 
 ## Carmilla protection
 
-Apply these rules to protection work only. Consult the [ownership design][design] and the relevant
-specification. The [standalone engine][standalone] and planned runtime integration have different
-responsibilities.
+Apply these rules to the detector and every playback path in the Carmilla fork. Consult the
+[ownership design][design] and the relevant specification. Keep the upstream pipeline, faders,
+startup barrier and standard ALSA loop wherever practical. Isolate protection changes and leave
+threaded ALSA source untouched.
 
-- **[Signal engine][signal]** — Use actual geometry and a validated plan. Keep device selection,
-  transport and deployment policy outside the detector. Preserve reviewed precision, thresholds,
-  timing, decisive frames and attribution. Algorithm or threshold changes require separate review
-  and versioning.
+- **[Signal engine][signal]** — Keep the [device-free engine][standalone] available for tests and
+  offline verification. Use actual geometry and a validated plan. Keep device selection, transport
+  and deployment policy outside the detector. Preserve reviewed precision, thresholds, timing,
+  decisive frames and attribution. Algorithm or threshold changes require separate review and
+  versioning.
+- **[Runtime admission][runtime]** — Require explicit Watchdog-managed protection and standard
+  ALSA. Validate the resolved graph and actual capabilities on initial load, full replacement,
+  partial edit, implicit restart, recovery and a new run after Stop. Reject missing protection
+  or managed settings, bypass, downgrade and unsupported playback before activation. Preserve
+  the installed graph on rejection. Generic offline validation grants no playback authority.
+- **Final output** — Require exactly one enabled guard after all processing and gains. Assess
+  every lane before conversion. Contain the entire invalid, incomplete or tripped block locally
+  without waiting for a reader. Verify conversion and authorise only the exact immutable PCM.
+  Bind each offer to the current instance, device, stream, graph, gains, frame range, history,
+  generations and original deadlines. Exclude rejected, substituted and stale signal on every
+  write and retry. Count accepted prefixes once and fence retired suffixes. Distinguish verified
+  containment zeros from synthetic padding.
 - **History and recovery** — Keep candidate and forwarded histories distinct. A gap invalidates
   continuity-dependent evidence. Preserve latched faults and compatible thermal history. Missing
-  samples cannot establish cooling. Test interruptions, stale resets and immediate retrips.
-- **[Runtime integration][runtime]** — Keep protection opt-in. Contain invalid or tripped output
-  locally before submission. Keep signal-only operation independent of external qualification.
-  Hold managed output whenever required evidence is missing, stale, contradictory or invalid.
-  Match commands and observations to the current owner, stream, configuration and generations.
-  A reset leaves managed output held. Only a valid current opening command can lift that hold.
+  samples cannot establish cooling. Incomplete assessment requires guarded manual replacement.
+  After Stop, verify retirement of output, commands and evidence under inhibition before a new
+  run. Test interruptions, stale resets and immediate retrips.
+- **Managed hold** — Start every run held. Accept HOLD, OBSERVE, OPEN and RESET only from
+  Watchdog over the current authenticated native session. Match commands and observations to the
+  owner, stream, installed graph and generations. Hold output and fence stale work if authority
+  lapses or required evidence is missing, stale, contradictory or invalid. RESET leaves output held.
+  Only a fresh valid OPEN after uninterrupted observation and all pre-release checks on the
+  opening candidate can lift the hold. Detector readiness alone grants no authority.
 - **[System boundary][boundary]** — Separate playback intent, observed progress and authorisation.
-  Watchdog owns managed reset authorisation and hardware release. Controller owns content admission.
-  A successful write proves neither hardware consumption nor permission to release. Exercise
-  delayed acknowledgements, stale events, lost ownership and faults during recovery where relevant.
+  Watchdog owns reset authorisation, independent shutdown and hardware release. Controller owns
+  content admission. Require immediate withdrawal and independent inhibition on suspected bypass.
+  Preserve physical inhibition during checkout. Keep WebSocket protection status read-only, with
+  no polling fallback or independent reset. A successful write proves neither hardware consumption
+  nor permission to release. Exercise delayed acknowledgements, stale events, lost ownership and
+  faults during recovery where relevant.
 - **Verification** — Preserve deadlines. Report rates, buffer sizes and timing conditions.
   Distinguish host simulation, cross-compilation, target execution, device observations and physical
-  measurements. Software results alone cannot establish physical inhibition.
+  measurements. For playback acceptance at 44.1 and 48 kHz, verify useful managed playback and
+  rejection of forbidden graphs and PCM offers. Verify algorithms, speaker calibration and routing
+  independently. Qualify each later rate separately. Software results alone cannot establish
+  physical inhibition.
 
 [design]: openspec/changes/rebuild-protection-integration/design.md#2-explicit-ownership-and-dependency-direction
 [standalone]: openspec/changes/rebuild-protection-integration/standalone.md#standalone-boundary
