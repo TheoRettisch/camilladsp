@@ -26,7 +26,7 @@ use flexi_logger::DeferredNow;
 use log::Record;
 
 use camilladsp::config;
-use camilladsp::engine::{EXIT_BAD_CONFIG, EXIT_OK, EngineConfig, run_engine};
+use camilladsp::engine::{EXIT_BAD_CONFIG, EXIT_OK, EngineConfig, run_with_requirements};
 use camilladsp::statefile;
 use camilladsp::{ProcessingParameters, list_supported_devices};
 
@@ -135,6 +135,13 @@ fn main_process() -> i32 {
                 .action(ArgAction::Set)
                 .value_parser(clap::builder::NonEmptyStringValueParser::new())
                 .required_unless_present_any(["wait", "statefile"]),
+        )
+        .arg(
+            Arg::new("protection-requirements")
+                .long("protection-requirements")
+                .value_name("FILE")
+                .help("Load the independent calibration and required target inventory at startup")
+                .value_parser(clap::builder::NonEmptyStringValueParser::new()),
         )
         .arg(
             Arg::new("statefile")
@@ -559,8 +566,19 @@ fn main_process() -> i32 {
     let mut configname = matches.get_one::<String>("configfile").cloned();
     debug!("Read config file {configname:?}");
 
+    let requirements = match matches.get_one::<String>("protection-requirements") {
+        Some(path) => match config::graph::load_requirements(path) {
+            Ok(required) => Some(required),
+            Err(err) => {
+                error!("Invalid protection requirements: {err}");
+                return EXIT_BAD_CONFIG;
+            }
+        },
+        None => None,
+    };
     if matches.get_flag("check") {
-        match config::load_validate_config(&configname.unwrap()) {
+        let path = configname.unwrap();
+        match config::graph::check_file(&path, requirements.as_ref()) {
             Ok(_) => {
                 println!("Config is valid");
                 return EXIT_OK;
@@ -615,7 +633,7 @@ fn main_process() -> i32 {
         ws_pass: matches.get_one::<String>("pass").cloned(),
     };
 
-    run_engine(engine_config, logger)
+    run_with_requirements(engine_config, logger, requirements)
 }
 
 fn main() {

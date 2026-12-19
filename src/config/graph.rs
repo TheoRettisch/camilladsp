@@ -1,12 +1,13 @@
-//! Offline graph preparation. No path from this model starts a pipeline or opens a device.
+//! Managed graph preparation and held installation. Neither permits playback.
 use super::{ConfigChange, PlaybackDevice, config_diff};
 use crate::{
     Res,
     protection::{CalibrationId, Context, Geometry, Parameters, Plan, SignalEngine},
 };
 use camilladsp_schema::filters::fftconv::ImpulseCache;
-pub use camilladsp_schema::protection::Graph;
+pub use camilladsp_schema::protection::{Graph, Requirements};
 use serde_json::Value;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Identifies a single prepared graph in this process only.
@@ -33,7 +34,7 @@ pub struct Retirement {
 }
 
 impl Retirement {
-    fn verify(self, current: GraphId) -> Res<()> {
+    pub(crate) fn verify(&self, current: GraphId) -> Res<()> {
         if self.id != current
             || !self.output_retired
             || !self.commands_retired
@@ -47,24 +48,34 @@ impl Retirement {
 }
 
 struct Binding {
-    graph: Graph,
+    graph: Arc<Graph>,
     impulses: ImpulseCache,
     id: GraphId,
 }
 
-impl Binding {
+/// Only admission can construct this. The graph, plan and validated taps travel together.
+pub(crate) struct Prepared {
+    binding: Binding,
+    plan: Plan,
+}
+
+impl Prepared {
     fn admit(
         mut graph: Graph,
         filename: Option<&str>,
         calibration: CalibrationId,
         required: &Parameters,
-    ) -> Res<(Self, Plan)> {
+    ) -> Res<Self> {
         let (impulses, parameters) = graph.validate_managed(filename, required)?;
         let devices = &graph.config.devices;
-        if !matches!(devices.playback, PlaybackDevice::Alsa { .. })
-            || !cfg!(all(target_os = "linux", not(feature = "threaded-alsa")))
-        {
+        let PlaybackDevice::Alsa { device, .. } = &devices.playback else {
             return Err("Protected playback requires standard ALSA".into());
+        };
+        if !cfg!(all(target_os = "linux", not(feature = "threaded-alsa"))) {
+            return Err("Protected playback requires standard ALSA".into());
+        }
+        if device.contains('\0') {
+            return Err("ALSA device name contains a NUL byte".into());
         }
         if cfg!(camillafloat_f32) {
             return Err("Protected graphs require f64 samples".into());
@@ -75,45 +86,70 @@ impl Binding {
             lanes: devices.playback.channels(),
         };
         let plan = Plan::compile(parameters, geometry, calibration)?;
-        Ok((
-            Self {
-                graph,
+        Ok(Self {
+            binding: Binding {
+                graph: Arc::new(graph),
                 impulses,
                 id: GraphId::new()?,
             },
             plan,
-        ))
+        })
+    }
+
+    pub(crate) fn prepare(
+        graph: Graph,
+        path: Option<&str>,
+        requirements: &Requirements,
+    ) -> Res<Self> {
+        Self::admit(
+            graph,
+            path,
+            CalibrationId(requirements.calibration),
+            &requirements.targets,
+        )
+    }
+
+    pub(crate) fn id(&self) -> GraphId {
+        self.binding.id
+    }
+
+    pub(crate) fn graph(&self) -> &Graph {
+        &self.binding.graph
+    }
+
+    pub(crate) fn plan(&self) -> &Plan {
+        &self.plan
+    }
+
+    #[cfg(test)]
+    pub(crate) fn impulses(&self) -> &ImpulseCache {
+        &self.binding.impulses
     }
 }
 
-/// Supplied independently of the file. The executable has no trusted source yet.
-#[derive(Clone, Copy)]
-pub(crate) struct Requirements<'a> {
-    pub calibration: CalibrationId,
-    pub targets: &'a Parameters,
+/// Read once from a launcher-controlled file. The graph and WebSocket
+/// commands cannot select this path or update the loaded inventory.
+pub fn load_requirements(path: &str) -> Res<Requirements> {
+    let required: Requirements = yaml_serde::from_str(&std::fs::read_to_string(path)?)?;
+    required.targets.validate_inventory(usize::MAX)?;
+    Ok(required)
 }
 
-/// Check the file before either caller submits it. The v5 command carries the
-/// resolved pipeline (including its guard reference) and the validated taps.
-/// It cannot carry an installed guard or attest negotiated device capabilities.
-pub(crate) fn file_candidate(
-    path: &str,
-    requirements: Option<Requirements<'_>>,
-) -> Res<crate::ControllerMessage> {
-    let requirements = requirements.ok_or("Missing trusted protection requirements")?;
+/// Ordinary offline checks remain available. When given independent coverage,
+/// also check the managed declaration and compile at the effective geometry.
+pub fn check_file(path: &str, requirements: Option<&Requirements>) -> Res<()> {
+    match requirements {
+        Some(required) => Prepared::prepare(read_graph(path)?, Some(path), required).map(drop),
+        None => super::load_validate_config(path)
+            .map(drop)
+            .map_err(Into::into),
+    }
+}
+
+pub(crate) fn read_graph(path: &str) -> Res<Graph> {
     let document = std::fs::read_to_string(path)
         .map_err(|err| format!("Could not read config file '{path}': {err}"))?;
-    let graph = yaml_serde::from_str(&document)?;
-    let (binding, _plan) = Binding::admit(
-        graph,
-        Some(path),
-        requirements.calibration,
-        requirements.targets,
-    )?;
-    Ok(crate::ControllerMessage::ConfigChanged(
-        Box::new(binding.graph.config),
-        binding.impulses,
-    ))
+    Ok(yaml_serde::from_str(&document)?)
 }
 
 /// No configuration-only command can establish a managed installation.
@@ -144,13 +180,18 @@ impl<'a> Preview<'a> {
         calibration: CalibrationId,
         required: &'a Parameters,
     ) -> Res<Self> {
-        let (binding, plan) = Binding::admit(graph, filename, calibration, required)?;
-        Ok(Self {
+        let prepared = Prepared::admit(graph, filename, calibration, required)?;
+        Ok(Self::from_prepared(prepared, required))
+    }
+
+    pub(crate) fn from_prepared(prepared: Prepared, required: &'a Parameters) -> Self {
+        let Prepared { binding, plan } = prepared;
+        Self {
             binding,
             detector: SignalEngine::new(plan, Context::PreRelease),
             required,
             state: State::Held,
-        })
+        }
     }
 
     pub fn id(&self) -> GraphId {
@@ -190,25 +231,47 @@ impl<'a> Preview<'a> {
         if self.state == State::Stopped {
             return Err("Stop requires a fresh run".into());
         }
-        let (next, plan) = Binding::admit(graph, filename, calibration, self.required)?;
+        let next = Prepared::admit(graph, filename, calibration, self.required)?;
+        self.install(next, retired)
+    }
+
+    pub(crate) fn document(&self) -> Arc<Graph> {
+        self.binding.graph.clone()
+    }
+
+    pub(crate) fn boundary(&self) -> crate::protection::Boundary {
+        self.detector.boundary()
+    }
+
+    pub(crate) fn check_transfer(&self, next: &Prepared) -> Res<()> {
+        self.detector.check_transfer(next.plan())
+    }
+
+    pub(crate) fn needs_restart(&self, next: &Prepared) -> bool {
+        self.state == State::Stopped
+            || matches!(
+                config_diff(&self.graph().config, &next.graph().config),
+                ConfigChange::Devices
+            )
+    }
+
+    pub(crate) fn install(&mut self, next: Prepared, retired: Option<Retirement>) -> Res<()> {
         if let Some(proof) = retired {
             proof.verify(self.id())?;
-            self.detector.install_after_retirement(plan)?;
+            self.detector.install_after_retirement(next.plan)?;
         } else {
-            if matches!(
-                config_diff(&self.binding.graph.config, &next.graph.config),
-                ConfigChange::Devices
-            ) {
+            if self.needs_restart(&next) {
                 return Err("Device restart requires retirement".into());
             }
             // An unchanged detector plan can still accompany different gains or filters.
             let attempt = self.detector.observation().attempt();
-            self.detector.replace(plan)?;
+            self.detector.replace(next.plan)?;
             if self.detector.observation().attempt() == attempt {
                 self.detector.begin(Context::PreRelease);
             }
         }
-        self.binding = next;
+        self.binding = next.binding;
+        self.state = State::Held;
         Ok(())
     }
 
@@ -247,7 +310,7 @@ impl<'a> Preview<'a> {
     /// Recheck the installed graph and current overrides on recovery.
     pub fn recover(&mut self, retired: Retirement, calibration: CalibrationId) -> Res<()> {
         self.stop();
-        self.restart(retired, self.binding.graph.clone(), None, calibration)
+        self.restart(retired, self.graph().clone(), None, calibration)
     }
 
     /// Simulate a separately configured run. Stop alone cannot release the old binding.
@@ -261,11 +324,7 @@ impl<'a> Preview<'a> {
         if self.state != State::Stopped {
             return Err("Missing explicit Stop".into());
         }
-        retired.verify(self.id())?;
-        let (next, plan) = Binding::admit(graph, filename, calibration, self.required)?;
-        self.detector.install_after_retirement(plan)?;
-        self.binding = next;
-        self.state = State::Held;
-        Ok(())
+        let next = Prepared::admit(graph, filename, calibration, self.required)?;
+        self.install(next, Some(retired))
     }
 }

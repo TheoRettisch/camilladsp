@@ -402,6 +402,69 @@ fn capture_buffer(
     }
 }
 
+fn pcm_format(format: AlsaSampleFormat) -> Format {
+    match format {
+        AlsaSampleFormat::S16_LE => Format::s16(),
+        AlsaSampleFormat::S24_4_LE => Format::s24(),
+        AlsaSampleFormat::S24_3_LE => Format::s24_3(),
+        AlsaSampleFormat::S32_LE => Format::s32(),
+        AlsaSampleFormat::F32_LE => Format::float(),
+        AlsaSampleFormat::F64_LE => Format::float64(),
+    }
+}
+
+/// Negotiate without starting, priming or writing. Hand the actual handle
+/// to the installer so a successful check cannot be used for a second open.
+pub(crate) fn open_managed(
+    prepared: &crate::config::graph::Prepared,
+) -> Res<(
+    crate::config::admission::Negotiated,
+    (PCM, PlaybackBufferManager),
+)> {
+    let devices = &prepared.graph().config.devices;
+    let crate::config::PlaybackDevice::Alsa {
+        device,
+        format,
+        channels,
+    } = &devices.playback
+    else {
+        return Err("Protected playback requires standard ALSA".into());
+    };
+    let mut buffers = PlaybackBufferManager::new(
+        devices.chunksize().try_into()?,
+        match devices.target_level() {
+            0 => devices.chunksize().try_into()?,
+            frames => frames.try_into()?,
+        },
+    );
+    let (pcm, selected) = open_pcm(
+        device.clone(),
+        devices.samplerate().try_into()?,
+        channels.get().try_into()?,
+        format,
+        &mut buffers,
+        false,
+    )?;
+    let actual = pcm.hw_params_current()?;
+    if actual.get_access()? != Access::RWInterleaved
+        || actual.get_format()? != pcm_format(selected)
+        || actual.get_buffer_size()? != buffers.data.buffersize()
+    {
+        return Err("Unexpected negotiated playback format or buffer".into());
+    }
+    let negotiated = crate::config::admission::Negotiated {
+        id: prepared.id(),
+        rate: actual.get_rate()?.try_into()?,
+        lanes: actual.get_channels()?.try_into()?,
+        format: selected,
+        period: actual.get_period_size()?.try_into()?,
+        buffer: actual.get_buffer_size()?.try_into()?,
+        direct_hw: pcm.get_type()? == alsa::pcm::Type::Hw,
+    };
+    drop(actual);
+    Ok((negotiated, (pcm, buffers)))
+}
+
 /// Open an Alsa PCM device
 fn open_pcm(
     devname: String,
@@ -452,14 +515,7 @@ fn open_pcm(
             }
         };
         debug!("{direction}: setting format to {chosen_format:?}");
-        match chosen_format {
-            AlsaSampleFormat::S16_LE => hwp.set_format(Format::s16())?,
-            AlsaSampleFormat::S24_4_LE => hwp.set_format(Format::s24())?,
-            AlsaSampleFormat::S24_3_LE => hwp.set_format(Format::s24_3())?,
-            AlsaSampleFormat::S32_LE => hwp.set_format(Format::s32())?,
-            AlsaSampleFormat::F32_LE => hwp.set_format(Format::float())?,
-            AlsaSampleFormat::F64_LE => hwp.set_format(Format::float64())?,
-        }
+        hwp.set_format(pcm_format(chosen_format))?;
 
         // Set access mode, buffersize and periods
         hwp.set_access(Access::RWInterleaved)?;

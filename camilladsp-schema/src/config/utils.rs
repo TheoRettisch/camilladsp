@@ -270,25 +270,20 @@ fn apply_overrides(configuration: &mut Configuration) -> Res<()> {
                 "Samplerate changed, adjusting chunksize: {cfg_chunksize} -> {scaled_chunksize}"
             );
             configuration.devices.chunksize = scaled_chunksize;
-            #[allow(unreachable_patterns)]
+            let scale_extra = |extra: usize| -> Res<usize> {
+                let scaled = extra
+                    .checked_mul(rate)
+                    .ok_or_else(|| ConfigError::new("Overridden extra_samples overflows"))?
+                    / cfg_rate;
+                debug!("Scale extra samples: {extra} -> {scaled}");
+                Ok(scaled)
+            };
             match &mut configuration.devices.capture {
                 CaptureDevice::RawFile(dev) => {
-                    let new_extra = dev.extra_samples() * rate / cfg_rate;
-                    debug!(
-                        "Scale extra samples: {} -> {}",
-                        dev.extra_samples(),
-                        new_extra
-                    );
-                    dev.extra_samples = Some(new_extra);
+                    dev.extra_samples = Some(scale_extra(dev.extra_samples())?)
                 }
                 CaptureDevice::Stdin(dev) => {
-                    let new_extra = dev.extra_samples() * rate / cfg_rate;
-                    debug!(
-                        "Scale extra samples: {} -> {}",
-                        dev.extra_samples(),
-                        new_extra
-                    );
-                    dev.extra_samples = Some(new_extra);
+                    dev.extra_samples = Some(scale_extra(dev.extra_samples())?)
                 }
                 _ => {}
             }
@@ -2117,7 +2112,7 @@ protection:
         let mut graph: Graph = yaml_serde::from_str(&protected).unwrap();
         let required = graph.protection.as_ref().unwrap().parameters.clone();
         graph.validate_managed(None, &required).unwrap();
-        // Neither the live loader nor a stripped ordinary graph can silently play it.
+        // The ordinary v5 parser and validator cannot silently strip the guard.
         assert!(parse(&protected).is_err());
         assert!(validate_config(&mut graph.config, None).is_err());
         assert!(yaml_serde::from_str::<Graph>(&format!("{protected}typo: 1")).is_err());

@@ -17,6 +17,7 @@
 //! The config types, loading and validation live in the `camilladsp-schema` crate.
 pub use camilladsp_schema::config::*;
 
+pub(crate) mod admission;
 /// Device-free admission of managed playback graphs.
 pub mod graph;
 

@@ -613,3 +613,111 @@ and 48 schema tests. f32 passed 361 and 48. Threaded ran both applicable graph t
 OpenAPI schema suite, generated documents and strict schema Clippy passed. Both strict workspace
 Clippy commands again failed only on the two existing ALSA `DeviceIter` deprecations. No lint
 suppression, hardware E2E or non-host CI. Strict change validation and diff checks passed.
+
+## Managed callers and transport
+
+19 December 2026 · DSP `112ef665641628111f202f6375e31044e01d8be6` plus this change.
+This supersedes the [command receiver](#command-receiver) gaps for configuration submission.
+**4.1 remains open.** The executable rejects installation before opening a device. No graph,
+including a valid one, grants permission to start playback.
+
+### Configuration paths
+
+The launcher reads `--protection-requirements` once. The trusted input supplies the calibration,
+speaker mapping and minimum policy kinds per destination independently of the editable document.
+For this comparison use calibration 1 and the `signals`, `destinations` and `policies` from
+`testdata/protection-parity.yml` under `processors.protection.parameters` as `targets`. No
+enrollment or limit approval follows from this fixture.
+
+[Startup](../../../src/engine.rs#L308), [SIGHUP](../../../src/engine_process_signals.rs#L61)
+and [WebSocket submission](../../../src/websocket_server/utils.rs#L36) pass the resolved
+document, decoded impulses, compiled plan and local ID together. The
+[owner](../../../src/config/admission.rs#L190) rejects obsolete edits, including work queued
+before Stop. WebSocket configuration submissions wait for the outcome. Selecting a file path
+checks the file without installing it. A later reload reads it again.
+
+With the [retained pair](#replay-the-retained-pair) at 44,100 and 48,000 Hz, 256 frames, 4 → 24,
+the rebuilt Linux x86_64 executable gave these results at each rate.
+
+- Ordinary offline validation still passed. Both managed documents passed `--check` with the
+  independent inventory. Startup refused all [12 invalid variants](#command-receiver) for the
+  expected reasons. Valid input without requirements failed, as did a duplicate inventory target.
+  Valid input with requirements reached the installation refusal. A state file selecting a graph
+  also reached that refusal or failed coverage as appropriate. Checked diagnostics as well as
+  exit 101 to distinguish rejection from panic.
+- On loopback in `--wait`, SetConfig, SetConfigJson, Reload and an OS SIGHUP reached the same
+  installation refusal. SetConfigFilePath refused lost coverage and preserved the selected path.
+  Removing mode on disk failed both reloads. Restoring it restored the installation refusal.
+  Injecting calibration into the graph failed. Changing the requirements file after startup
+  left the inventory intact. Stop followed by SignalOnly failed admission.
+  GetConfigJson stayed null, patch and pointer edits reported no active graph, volume and mute
+  remained readable and Exit succeeded.
+- The threaded ALSA and f32 binaries rejected startup, SetConfig and SetConfigJson for the
+  unsupported backend or precision. GetConfigJson stayed null and GetState stayed Inactive.
+
+Overriding R48 to 44,100 Hz passed the managed check. Deleting the right peak target while
+changing target level failed coverage. A separate stdin override with `usize::MAX` extra
+samples panicked in the original resolver. Stdin and raw file now both report
+`Overridden extra_samples overflows` before compilation.
+
+The [WebSocket handler test](../../../src/websocket_server/mod.rs#L1921) supplies a positive
+installation acknowledgement in memory. Full JSON and pointer replacement with omitted mode
+failed. A merge retaining mode and a valid pointer edit succeeded. Null deletion, lost coverage
+and missing retirement failed without changing readback. The
+[installation sequence](../../../src/protection.rs#L1945) uses the real detector and controlled
+transport and retirement inputs. It rejects a stale edit, foreign acknowledgement, wrong rate
+and pre-Stop boundary. Failed reopen stays stopped. The 48 → 44.1 kHz change and subsequent
+recovery retain the peak latch and nonzero power, with a new held identity and no baseline.
+The existing [device-free checks](#managed-admission) cover both rates and downgrade after
+modeled retirement.
+
+### MOTU negotiation without playback
+
+The Rust [standard ALSA open](../../../src/alsa_backend/device.rs#L418) reads back the PCM type,
+access, rate, format, channels, period and buffer. The host ALSA null plugin accepted the requested
+parameters and failed the direct hardware check before acknowledgement.
+
+On the owner-authorized idle N100 with outputs disconnected, a separate libasound probe opened
+MOTU 624 playback `hw:D624,0` nonblocking on Buildroot 2026.08 (x86_64). Requested 24 channels,
+RW interleaved S24_3LE, buffer near 1,024 frames, period near 128, avail_min 256 and start
+threshold 1. Read current hardware parameters and state before each close.
+
+| Requested Hz | Actual Hz | Type | Channels | Format | Minimum period | Period | Buffer | State |
+|---:|---:|---|---:|---|---:|---:|---:|---|
+| 44,100 | 44,100 | HW | 24 | S24_3LE | 6 | 128 | 1,024 | PREPARED |
+| 48,000 | 48,000 | HW | 24 | S24_3LE | 6 | 128 | 1,024 | PREPARED |
+
+Both opens closed without start, PCM writes, capture or service changes. Verified cleanup of the
+temporary probe and directory. Probe binary SHA-256
+`d0e72fa96c5a525d5b044ac1a659a1dd9799d4eaad1969eb8f705645a20b5494`.
+
+This measures negotiation only. The Rust executable still needs the processing owner to
+acknowledge the actual installed plan and taps on the verified transport. The writer and
+Watchdog must independently establish evidence capability, inhibition and retirement of the
+old output, pending commands and evidence through the final assessment. Repeat restart,
+failed reopen, recovery and Stop with those live owners before closing 4.1. No claim about
+hardware consumption, timing, physical shutdown or release.
+
+### Host verification
+
+Rust and Cargo 1.97.1, same lockfile as the [earlier run](#binding). Repeated the
+[workspace and Linux checks](#reproduction-and-checks) from formatting onwards. Default,
+PipeWire and debug with secure WebSocket each passed 365 engine and 48 schema tests. f32
+passed 361 and 48. Threaded passed both applicable graph tests. Both strict workspace
+Clippy commands now pass with the fallible PCM iterator in ALSA 0.12.2. The schema suite
+with OpenAPI, generated WebSocket checks with `UPDATE_DOCS` unset, strict schema Clippy and
+[isolated packaging](#packaging) passed. Compared every changed Rust source against the
+unpacked crates. Strict OpenSpec validation and diff checks passed.
+
+Five existing standby, unsupported device and parse checks passed with the default binary.
+The upstream playback suites expect graphs forbidden in this fork. No playback E2E or
+non-host CI result.
+
+```bash
+cargo build --bin camilladsp
+CAMILLADSP_BIN="$PWD/target/debug/camilladsp" python3 -m pytest -q \
+  testscripts/e2e/test_stock_build.py testscripts/e2e/test_lifecycle.py::test_exit_from_standby \
+  -k 'standby or unsupported or absent or read_error'
+cargo test --lib protection::tests::graph_
+cargo test --lib managed_config_commands_edit_only_the_acknowledged_graph
+```

@@ -21,13 +21,15 @@ use std::sync::atomic::AtomicBool;
 use std::thread;
 use std::time::Duration;
 
+use crate::config::admission::{self, Command, Controller};
+use crate::config::graph::Requirements;
 use crate::engine_pipeline::{EnginePipeline, start_pipeline};
-use crate::engine_process_signals::launch_process_signals_thread;
+use crate::engine_process_signals;
 use crate::utils::stash;
 use crate::websocket_server;
 use crate::{
-    CommandMessage, ControllerMessage, ExitState, ProcessingState, SHUTDOWN_REQUESTED,
-    SharedConfigs, StatusMessage, StatusStructs, StopReason,
+    CommandMessage, ControllerMessage, ExitState, ProcessingState, SharedConfigs, StatusMessage,
+    StatusStructs, StopReason,
 };
 use crate::{config, statefile};
 
@@ -303,13 +305,9 @@ pub fn run(
     }
 }
 
-pub(crate) fn queue_initial_config(
-    path: Option<&str>,
-    tx: &crossbeam_channel::Sender<ControllerMessage>,
-    requirements: Option<config::graph::Requirements<'_>>,
-) -> crate::Res<()> {
+pub(crate) fn queue_initial_config(path: Option<&str>, controller: &Controller) -> crate::Res<()> {
     if let Some(path) = path {
-        tx.try_send(config::graph::file_candidate(path, requirements)?)?;
+        controller.try_send(Command::Configure(Box::new(controller.file(path)?)))?;
     }
     Ok(())
 }
@@ -317,6 +315,16 @@ pub(crate) fn queue_initial_config(
 /// Entry point for the full CamillaDSP engine: initialises state, spawns threads, and runs until exit.
 /// Returns a process exit code (one of `EXIT_OK`, `EXIT_BAD_CONFIG`, etc.).
 pub fn run_engine(engine_params: EngineConfig, logger: flexi_logger::LoggerHandle) -> i32 {
+    run_with_requirements(engine_params, logger, None)
+}
+
+/// Supply the launcher's immutable minimum coverage independently of all
+/// editable graphs, including the first graph received in standby.
+pub fn run_with_requirements(
+    engine_params: EngineConfig,
+    logger: flexi_logger::LoggerHandle,
+    requirements: Option<Requirements>,
+) -> i32 {
     let configname = engine_params.configname;
     let statefilename = engine_params.statefilename;
     let initial_volumes = engine_params.initial_volumes;
@@ -337,15 +345,16 @@ pub fn run_engine(engine_params: EngineConfig, logger: flexi_logger::LoggerHandl
     #[cfg(target_os = "windows")]
     wasapi::initialize_mta().unwrap();
 
-    let (tx_command, rx_command) = crossbeam_channel::bounded(10);
-    if let Err(err) = queue_initial_config(configname.as_deref(), &tx_command, None) {
+    let requirements = requirements.map(Arc::new);
+    let (tx_command, rx_command, mut owner) = admission::channel(requirements.as_ref());
+    if let Err(err) = queue_initial_config(configname.as_deref(), &tx_command) {
         error!("Initial configuration error: {err}");
         return EXIT_BAD_CONFIG;
     }
 
     let active_config_path = Arc::new(Mutex::new(configname));
 
-    launch_process_signals_thread(active_config_path.clone(), tx_command.clone(), logger);
+    engine_process_signals::launch_managed(active_config_path.clone(), tx_command.clone(), logger);
 
     let status_structs = StatusStructs::default();
     let capture_status = status_structs.capture.clone();
@@ -392,7 +401,7 @@ pub fn run_engine(engine_params: EngineConfig, logger: flexi_logger::LoggerHandl
             #[cfg(feature = "secure-websocket")]
             cert_pass: ws_pass.as_deref(),
         };
-        websocket_server::start_server(server_params, shared_data);
+        websocket_server::start_managed_server(server_params, shared_data);
     }
 
     if let Some(fname) = &statefilename {
@@ -420,83 +429,40 @@ pub fn run_engine(engine_params: EngineConfig, logger: flexi_logger::LoggerHandl
             .expect("can spawn statefile thread");
     }
 
+    let shared_configs = SharedConfigs {
+        active: active_config,
+        previous: previous_config,
+    };
     loop {
-        debug!("Wait for config");
-        loop {
-            let has_config = (*active_config.lock()).is_some();
-            let has_commands = !rx_command.is_empty();
-            if has_config && !has_commands {
-                debug!("New config is available and there are no queued commands, continuing");
-                break;
-            }
-            if !wait && !has_commands {
-                if !has_config {
-                    debug!(
-                        "Wait mode is disabled, there are no queued commands, and no new config. Exiting."
-                    );
-                    return EXIT_OK;
-                }
-                debug!("Wait mode is disabled and there are no queued commands, continuing");
-                break;
-            }
-            debug!("Waiting to receive a command");
-            match rx_command.recv() {
-                Ok(ControllerMessage::ConfigChanged(new_conf, _impulses)) => {
-                    if let Err(err) = config::graph::require_installation() {
-                        error!("{err}");
-                        if !wait {
-                            return EXIT_BAD_CONFIG;
-                        }
-                        continue;
-                    }
-                    debug!("Config change command received");
-                    // The impulse responses are dropped rather than parked with
-                    // the config. Nothing says how long it will sit here before
-                    // a device opens, and the first build of a session happens
-                    // before the processing thread is promoted to real time, so
-                    // reading the files again there costs no audio and picks up
-                    // whatever they hold by then.
-                    *active_config.lock() = Some(*new_conf);
-                }
-                Ok(ControllerMessage::Stop) => {
-                    debug!("Stop command received");
-                    *active_config.lock() = None;
-                }
-                Ok(ControllerMessage::Exit) => {
-                    debug!("Exit command received");
-                    return EXIT_OK;
-                }
-                Err(e) => {
-                    warn!("Error recv from cmd queue {e}");
-                    return EXIT_OK;
-                }
-            }
+        if !wait && rx_command.is_empty() {
+            return EXIT_OK;
         }
-
-        let shared_configs = SharedConfigs {
-            active: active_config.clone(),
-            previous: previous_config.clone(),
-        };
-
-        debug!("Config ready, start processing");
-        SHUTDOWN_REQUESTED.store(false, std::sync::atomic::Ordering::Relaxed);
-        let exitstatus = run(shared_configs, status_structs.clone(), rx_command.clone());
-        debug!("Processing ended with status {exitstatus:?}");
-
-        match exitstatus {
-            Err(e) => {
-                error!("{e}");
-                if !wait {
-                    return EXIT_PROCESSING_ERROR;
+        match rx_command.recv() {
+            Ok(Command::Configure(change)) => {
+                // No trusted inhibition, terminal retirement or processing
+                // acknowledgement is available yet. Never start the raw pipeline.
+                #[cfg(all(target_os = "linux", not(feature = "threaded-alsa")))]
+                let negotiate = |next: &config::graph::Prepared| {
+                    config::graph::require_installation()?;
+                    crate::alsa_backend::device::open_managed(next)
+                };
+                #[cfg(not(all(target_os = "linux", not(feature = "threaded-alsa"))))]
+                let negotiate =
+                    |_: &config::graph::Prepared| -> crate::Res<(admission::Negotiated, ())> {
+                        Err("Protected playback requires standard ALSA".into())
+                    };
+                let result = owner.configure(*change, &shared_configs, None, negotiate, |_, _| {
+                    Err("Missing managed processing acknowledgement".into())
+                });
+                if let Err(err) = result {
+                    error!("Configuration rejected: {err}");
+                    if !wait {
+                        return EXIT_BAD_CONFIG;
+                    }
                 }
             }
-            Ok(ExitState::Exit) => {
-                debug!("Exiting");
-                return EXIT_OK;
-            }
-            Ok(ExitState::Restart) => {
-                debug!("Restarting with new config");
-            }
-        };
+            Ok(Command::Stop) => owner.stop(&shared_configs),
+            Ok(Command::Exit) | Err(_) => return EXIT_OK,
+        }
     }
 }

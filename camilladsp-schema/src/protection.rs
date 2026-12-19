@@ -16,8 +16,16 @@ use std::{
     num::NonZeroUsize,
 };
 
-/// An additive view of a v5 document. The live Configuration loader deliberately
-/// rejects the extra key until the processing and playback owners enforce it.
+/// Minimum coverage supplied separately by the launcher. Only the mapping and
+/// required policy kinds are compared. Limit approval belongs to Watchdog.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Requirements {
+    pub calibration: u64,
+    pub targets: Parameters,
+}
+
+/// An additive view of a v5 document, including its final guard.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Graph {

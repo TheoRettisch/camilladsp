@@ -85,12 +85,14 @@ selects corrected power and LF for integration. WP1 and 2.6 remain blocked.
   graph, plan, identity, hold, latches and compatible histories. Verify successful retirement
   cannot authorize downgrade. Retain detector independence from deployment policy.
 
-  [Device-free admission](graph-validation.md#managed-admission) covers the resolved graph,
-  detector history and modeled retirement at both rates. Keep the
+  [Caller and transport checks](graph-validation.md#managed-callers-and-transport) cover the
+  independent inventory, file and WebSocket paths, held transitions with supplied evidence and
+  no-write MOTU negotiation at both rates. Keep the
   [17 December preview](graph-validation.md#design-and-observations) as historical evidence.
-  Verify real callers, independent coverage inputs, negotiated capabilities, installation and
-  retirement before closing 4.1. No activation until the guard, evidence, writer and Watchdog
-  controls in §§4–6 enforce the contract together.
+  Before closing 4.1, verify the installed plan and actual device together,
+  live restart and recovery, and independent retirement of output, commands and evidence under
+  inhibition. No activation until the guard, evidence, writer and Watchdog controls in §§4–6
+  enforce the contract together.
 
 - [ ] 4.2 Integrate the final-candidate engine after all processing and gains. Check every lane
   before conversion, including untargeted outputs. Contain the whole block and subsequent signal

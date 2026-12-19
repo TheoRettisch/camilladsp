@@ -6,7 +6,6 @@ use std::fs::File;
 #[cfg(feature = "secure-websocket")]
 use std::io::Read;
 use std::net::TcpStream;
-#[cfg(feature = "secure-websocket")]
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tungstenite::Message;
@@ -16,11 +15,14 @@ use tungstenite::accept;
 use crossbeam_channel::TrySendError;
 use std::fmt::Display;
 
-use super::{LocalData, SharedData};
+use super::{LocalData, ServerData as SharedData};
 use crate::ProcessingState;
 use crate::Res;
+use crate::config::{
+    admission::{Command, Controller, View},
+    graph::Graph,
+};
 use crate::utils::decibels::linear_to_db_inplace;
-use crate::{ControllerMessage, config};
 use camilladsp_schema::protocol::{
     StateUpdate, StreamLevels, VuSubscription, WsCommand, WsReply, WsResult, WsSignalLevelSide,
 };
@@ -32,33 +34,35 @@ const MAX_VU_TIME_CONSTANT_MS: f32 = 60_000.0;
 /// `parsed` is the result of parsing the config, and a parse error gives `ConfigReadError`.
 /// `path` is the config file path, used to resolve relative paths in the config.
 pub(crate) fn submit_config<E: Display>(
-    parsed: Result<config::Configuration, E>,
+    parsed: Result<Graph, E>,
     path: Option<&str>,
-    shared_data: &SharedData,
+    controller: &Controller,
+    base: Arc<View>,
 ) -> WsResult {
-    let mut conf = match parsed {
-        Ok(conf) => conf,
+    let graph = match parsed {
+        Ok(graph) => graph,
         Err(error) => {
-            debug!("Error reading config: {error}");
             return WsResult::ConfigReadError {
                 message: error.to_string(),
             };
         }
     };
-    let impulses = match config::validate_config(&mut conf, path) {
-        Ok(impulses) => impulses,
+    let mut change = match controller.prepare(graph, path, base) {
+        Ok(change) => change,
         Err(error) => {
-            debug!("Error validating config: {error}");
             return WsResult::ConfigValidationError {
                 message: error.to_string(),
             };
         }
     };
-    match shared_data
-        .command_sender
-        .try_send(ControllerMessage::ConfigChanged(Box::new(conf), impulses))
-    {
-        Ok(()) => WsResult::Ok,
+    let (tx, rx) = crossbeam_channel::bounded(1);
+    change.reply = Some(tx);
+    match controller.try_send(Command::Configure(Box::new(change))) {
+        Ok(()) => match rx.recv() {
+            Ok(Ok(())) => WsResult::Ok,
+            Ok(Err(message)) => WsResult::ConfigValidationError { message },
+            Err(_) => WsResult::ShutdownInProgressError,
+        },
         Err(TrySendError::Full(_)) => {
             debug!("Error sending new config, too many requests");
             WsResult::RateLimitExceededError

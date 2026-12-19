@@ -1,3 +1,7 @@
+# Unreleased
+- Check file and WebSocket graph submissions against independent protection requirements.
+- Reject overflowing extra sample counts when overriding the sample rate.
+
 # 5.0.0
 This is the short version. See [CHANGELOG_5.0_details.md](CHANGELOG_5.0_details.md) for the full
 list of changes, with background and measurements.

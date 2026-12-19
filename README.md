@@ -539,15 +539,25 @@ it simply reports no available ASIO devices.
 
 # How to run
 
-The command is simply:
+To check an ordinary v5 configuration offline, run
 ```
-camilladsp /path/to/config.yml
+camilladsp --check /path/to/config.yml
 ```
-This starts the processing defined in the specified config file.
-The config is first parsed and checked for errors.
-This first checks that the YAML syntax is correct, and then checks that the configuration is complete and valid.
-When an error is found it displays an error message describing the problem.
-See more about the configuration file below.
+
+For a Carmilla graph, supply the required protection coverage separately.
+```
+camilladsp --check --protection-requirements /path/to/requirements.yml /path/to/config.yml
+```
+
+The launcher reads the requirements file once. It contains a numeric `calibration` ID and a
+`targets` mapping with the same `signals`, `destinations` and `policies` fields as
+`protection.parameters`. Keep it independent of the editable graph. The graph must explicitly
+select `mode: Managed`, preserve the speaker mapping and cover each required policy kind and
+target. The last pipeline step must be the enabled guard covering all playback channels.
+
+The check compiles the plan after applying command line overrides. It opens no device and grants
+no playback permission. File and WebSocket submissions require the independent inventory.
+Playback stays disabled until managed installation and Watchdog control are available.
 
 ## Command line options
 Starting with the --help flag prints a short help message:
@@ -570,6 +580,7 @@ Arguments:
 
 Options:
   -c, --check                          Check config file and exit
+      --protection-requirements <FILE> Load the independent calibration and required target inventory at startup
   -s, --statefile <STATEFILE>          Use the given file to persist the state
   -v...                                Increase message verbosity
   -l, --loglevel <LOGLEVEL>            Set log level [possible values: trace, debug, info, warn, error, off]

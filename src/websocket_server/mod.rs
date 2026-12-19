@@ -66,6 +66,10 @@ use self::utils::{
 use self::utils::{accept_secure_stream, make_acceptor};
 use crate::ProcessingState;
 use crate::Res;
+use crate::config::{
+    admission::{Command, Controller},
+    graph::{self, Graph},
+};
 use crate::signal_monitor::{self, SignalLevelSide as MonitorSignalLevelSide};
 use crate::utils::decibels::linear_to_db_inplace;
 use crate::{
@@ -82,11 +86,11 @@ use camilladsp_schema::protocol::{
 const SUBSCRIPTION_READ_TIMEOUT_MS: u64 = 10;
 
 #[derive(Debug, Clone)]
-pub struct SharedData {
+pub struct SharedData<S = crossbeam_channel::Sender<ControllerMessage>> {
     pub active_config: Arc<Mutex<Option<config::Configuration>>>,
     pub active_config_path: Arc<Mutex<Option<String>>>,
     pub previous_config: Arc<Mutex<Option<config::Configuration>>>,
-    pub command_sender: crossbeam_channel::Sender<ControllerMessage>,
+    pub command_sender: S,
     pub capture_status: Arc<RwLock<CaptureStatus>>,
     pub playback_status: Arc<RwLock<PlaybackStatus>>,
     pub processing_params: Arc<ProcessingParameters>,
@@ -181,7 +185,7 @@ impl VuSubscriptionState {
         }
     }
 
-    fn seed_from_shared(&mut self, shared_data: &SharedData) {
+    fn seed_from_shared(&mut self, shared_data: &ServerData) {
         let now = Instant::now();
         if let Some((rms, peak)) =
             get_signal_levels_values_linear(WsSignalLevelSide::Playback, shared_data)
@@ -269,7 +273,60 @@ enum ActiveStream {
     State,
 }
 
+type ServerData = SharedData<Controller>;
+
+impl ServerData {
+    fn graph(&self, previous: bool) -> impl serde::Serialize {
+        #[derive(serde::Serialize)]
+        #[serde(untagged)]
+        enum Document {
+            Managed(Option<Arc<Graph>>),
+            Ordinary(Option<Box<config::Configuration>>),
+        }
+        match &self.command_sender {
+            Controller::Managed { .. } => {
+                let view = self.command_sender.view();
+                Document::Managed(
+                    if previous {
+                        &view.previous
+                    } else {
+                        &view.active
+                    }
+                    .clone(),
+                )
+            }
+            Controller::Unbound(_) => {
+                let config = if previous {
+                    &self.previous_config
+                } else {
+                    &self.active_config
+                };
+                Document::Ordinary(config.lock().clone().map(Box::new))
+            }
+        }
+    }
+}
+
 pub fn start_server(parameters: ServerParameters, shared_data: SharedData) {
+    start_managed_server(
+        parameters,
+        SharedData {
+            command_sender: Controller::Unbound(shared_data.command_sender),
+            active_config: shared_data.active_config,
+            active_config_path: shared_data.active_config_path,
+            previous_config: shared_data.previous_config,
+            capture_status: shared_data.capture_status,
+            playback_status: shared_data.playback_status,
+            processing_params: shared_data.processing_params,
+            processing_status: shared_data.processing_status,
+            state_change_notify: shared_data.state_change_notify,
+            state_file_path: shared_data.state_file_path,
+            unsaved_state_change: shared_data.unsaved_state_change,
+        },
+    );
+}
+
+pub(crate) fn start_managed_server(parameters: ServerParameters, shared_data: ServerData) {
     let address = parameters.address.to_string();
     let port = parameters.port;
     debug!("Start websocket server on {}:{}", address, parameters.port);
@@ -337,7 +394,7 @@ macro_rules! make_handler {
     ($t:ty, $n:ident) => {
         fn $n(
             websocket_res: Res<WebSocket<$t>>,
-            shared_data_inst: &SharedData,
+            shared_data_inst: &ServerData,
             mut local_data: LocalData,
         ) {
             match websocket_res {
@@ -753,19 +810,17 @@ make_handler!(TlsStream<TcpStream>, handle_tls);
 
 fn handle_command(
     command: WsCommand,
-    shared_data_inst: &SharedData,
+    shared_data_inst: &ServerData,
     local_data: &mut LocalData,
 ) -> Option<WsReply> {
+    let controller = &shared_data_inst.command_sender;
     match command {
         WsCommand::Reload {} => {
+            let base = controller.view();
             let cfg_path = shared_data_inst.active_config_path.lock().clone();
             match cfg_path {
                 Some(path) => Some(WsReply::Reload {
-                    result: submit_config(
-                        config::load_config(&path),
-                        Some(&path),
-                        shared_data_inst,
-                    ),
+                    result: submit_config(graph::read_graph(&path), Some(&path), controller, base),
                 }),
                 None => {
                     warn!("Config path not given, cannot reload");
@@ -1295,11 +1350,10 @@ fn handle_command(
         }
         WsCommand::GetConfig {} => Some(WsReply::GetConfig {
             result: WsResult::Ok,
-            value: yaml_serde::to_string(&*shared_data_inst.active_config.lock()).unwrap(),
+            value: yaml_serde::to_string(&shared_data_inst.graph(false)).unwrap(),
         }),
         WsCommand::GetConfigValue { value: pointer } => {
-            let conf_as_value =
-                serde_json::to_value(&*shared_data_inst.active_config.lock()).unwrap();
+            let conf_as_value = serde_json::to_value(shared_data_inst.graph(false)).unwrap();
             let value = conf_as_value.pointer(&pointer);
             match value {
                 Some(v) => Some(WsReply::GetConfigValue {
@@ -1340,11 +1394,11 @@ fn handle_command(
         }
         WsCommand::GetPreviousConfig {} => Some(WsReply::GetPreviousConfig {
             result: WsResult::Ok,
-            value: yaml_serde::to_string(&*shared_data_inst.previous_config.lock()).unwrap(),
+            value: yaml_serde::to_string(&shared_data_inst.graph(true)).unwrap(),
         }),
         WsCommand::GetConfigJson {} => Some(WsReply::GetConfigJson {
             result: WsResult::Ok,
-            value: serde_json::to_string(&*shared_data_inst.active_config.lock()).unwrap(),
+            value: serde_json::to_string(&shared_data_inst.graph(false)).unwrap(),
         }),
         WsCommand::GetConfigFilePath {} => Some(WsReply::GetConfigFilePath {
             result: WsResult::Ok,
@@ -1364,7 +1418,7 @@ fn handle_command(
                 .unsaved_state_change
                 .load(Ordering::Relaxed),
         }),
-        WsCommand::SetConfigFilePath { value: path } => match config::load_validate_config(&path) {
+        WsCommand::SetConfigFilePath { value: path } => match controller.file(&path) {
             Ok(_) => {
                 *shared_data_inst.active_config_path.lock() = Some(path.clone());
                 shared_data_inst
@@ -1389,21 +1443,23 @@ fn handle_command(
         },
         WsCommand::SetConfig { value: config_yml } => Some(WsReply::SetConfig {
             result: submit_config(
-                yaml_serde::from_str::<config::Configuration>(&config_yml),
+                yaml_serde::from_str::<Graph>(&config_yml),
                 None,
-                shared_data_inst,
+                controller,
+                controller.view(),
             ),
         }),
         WsCommand::SetConfigJson { value: config_json } => Some(WsReply::SetConfigJson {
             result: submit_config(
-                serde_json::from_str::<config::Configuration>(&config_json),
+                serde_json::from_str::<Graph>(&config_json),
                 None,
-                shared_data_inst,
+                controller,
+                controller.view(),
             ),
         }),
         WsCommand::PatchConfig { value } => {
-            let mut conf_as_value =
-                serde_json::to_value(&*shared_data_inst.active_config.lock()).unwrap();
+            let base = controller.view();
+            let mut conf_as_value = serde_json::to_value(&base.active).unwrap();
             if conf_as_value.is_null() {
                 debug!("No active config to patch");
                 return Some(WsReply::PatchConfig {
@@ -1415,15 +1471,16 @@ fn handle_command(
             merge(&mut conf_as_value, &value);
             Some(WsReply::PatchConfig {
                 result: submit_config(
-                    serde_json::from_value::<config::Configuration>(conf_as_value),
+                    serde_json::from_value::<Graph>(conf_as_value),
                     None,
-                    shared_data_inst,
+                    controller,
+                    base,
                 ),
             })
         }
         WsCommand::SetConfigValue { pointer, value } => {
-            let mut conf_as_value =
-                serde_json::to_value(&*shared_data_inst.active_config.lock()).unwrap();
+            let base = controller.view();
+            let mut conf_as_value = serde_json::to_value(&base.active).unwrap();
             if conf_as_value.is_null() {
                 debug!("No active config to patch");
                 return Some(WsReply::SetConfigValue {
@@ -1444,9 +1501,10 @@ fn handle_command(
             }
             Some(WsReply::SetConfigValue {
                 result: submit_config(
-                    serde_json::from_value::<config::Configuration>(conf_as_value),
+                    serde_json::from_value::<Graph>(conf_as_value),
                     None,
-                    shared_data_inst,
+                    controller,
+                    base,
                 ),
             })
         }
@@ -1555,50 +1613,40 @@ fn handle_command(
                 }
             }
         }
-        WsCommand::Stop {} => {
-            match shared_data_inst
-                .command_sender
-                .try_send(ControllerMessage::Stop)
-            {
-                Ok(()) => Some(WsReply::Stop {
-                    result: WsResult::Ok,
-                }),
-                Err(TrySendError::Full(_)) => {
-                    debug!("Error sending stop message, too many requests");
-                    Some(WsReply::Stop {
-                        result: WsResult::RateLimitExceededError,
-                    })
-                }
-                Err(TrySendError::Disconnected(_)) => {
-                    debug!("Error sending stop message, channel was disconnected");
-                    Some(WsReply::Stop {
-                        result: WsResult::ShutdownInProgressError,
-                    })
-                }
+        WsCommand::Stop {} => match controller.try_send(Command::Stop) {
+            Ok(()) => Some(WsReply::Stop {
+                result: WsResult::Ok,
+            }),
+            Err(TrySendError::Full(_)) => {
+                debug!("Error sending stop message, too many requests");
+                Some(WsReply::Stop {
+                    result: WsResult::RateLimitExceededError,
+                })
             }
-        }
-        WsCommand::Exit {} => {
-            match shared_data_inst
-                .command_sender
-                .try_send(ControllerMessage::Exit)
-            {
-                Ok(()) => Some(WsReply::Exit {
-                    result: WsResult::Ok,
-                }),
-                Err(TrySendError::Full(_)) => {
-                    debug!("Error sending exit message, too many requests");
-                    Some(WsReply::Exit {
-                        result: WsResult::RateLimitExceededError,
-                    })
-                }
-                Err(TrySendError::Disconnected(_)) => {
-                    debug!("Error sending exit message, channel was disconnected");
-                    Some(WsReply::Exit {
-                        result: WsResult::ShutdownInProgressError,
-                    })
-                }
+            Err(TrySendError::Disconnected(_)) => {
+                debug!("Error sending stop message, channel was disconnected");
+                Some(WsReply::Stop {
+                    result: WsResult::ShutdownInProgressError,
+                })
             }
-        }
+        },
+        WsCommand::Exit {} => match controller.try_send(Command::Exit) {
+            Ok(()) => Some(WsReply::Exit {
+                result: WsResult::Ok,
+            }),
+            Err(TrySendError::Full(_)) => {
+                debug!("Error sending exit message, too many requests");
+                Some(WsReply::Exit {
+                    result: WsResult::RateLimitExceededError,
+                })
+            }
+            Err(TrySendError::Disconnected(_)) => {
+                debug!("Error sending exit message, channel was disconnected");
+                Some(WsReply::Exit {
+                    result: WsResult::ShutdownInProgressError,
+                })
+            }
+        },
         WsCommand::GetSupportedDeviceTypes {} => {
             let devs = list_supported_devices();
             Some(WsReply::GetSupportedDeviceTypes {
@@ -1697,7 +1745,7 @@ fn handle_command(
 
 fn make_spectrum_subscription(
     sub: SpectrumSubscription,
-    shared_data: &SharedData,
+    shared_data: &ServerData,
 ) -> Result<SpectrumSubscriptionState, WsResult> {
     if sub.n_bins < 2 {
         return Err(WsResult::InvalidRequestError {
@@ -1753,7 +1801,7 @@ fn make_spectrum_subscription(
     })
 }
 
-fn handle_get_spectrum(req: SpectrumRequest, shared_data: &SharedData) -> WsReply {
+fn handle_get_spectrum(req: SpectrumRequest, shared_data: &ServerData) -> WsReply {
     // Validate parameters that don't require the lock.
     if req.n_bins < 2 {
         return WsReply::GetSpectrum {
@@ -1863,6 +1911,163 @@ mod tests {
     use camilladsp_schema::protocol::{VuSubscription, WsCommand, WsResult, WsSignalLevelSide};
     use std::time::{Duration, Instant};
     use tungstenite::Message;
+
+    #[cfg(all(
+        target_os = "linux",
+        not(feature = "threaded-alsa"),
+        not(camillafloat_f32)
+    ))]
+    #[test]
+    fn managed_config_commands_edit_only_the_acknowledged_graph() {
+        use super::{Command, LocalData, ServerData, handle_command};
+        use crate::config::{AlsaSampleFormat, admission, graph::Requirements};
+        use crate::protection::tests::{graph_documents, parameters};
+        use camilladsp_schema::protocol::WsReply;
+        use serde_json::json;
+        use std::sync::Arc;
+
+        let required = Arc::new(Requirements {
+            calibration: 1,
+            targets: parameters(false),
+        });
+        let (controller, rx, mut owner) = admission::channel(Some(&required));
+        let status = crate::StatusStructs::default();
+        let data = ServerData {
+            active_config: Default::default(),
+            previous_config: Default::default(),
+            active_config_path: Default::default(),
+            command_sender: controller,
+            capture_status: status.capture,
+            playback_status: status.playback,
+            processing_params: status.processing,
+            processing_status: status.status,
+            state_change_notify: crossbeam_channel::bounded(1).0,
+            state_file_path: None,
+            unsaved_state_change: Default::default(),
+        };
+        let configs = crate::SharedConfigs {
+            active: data.active_config.clone(),
+            previous: data.previous_config.clone(),
+        };
+        let now = Instant::now();
+        let mut local = LocalData {
+            last_cap_rms_time: now,
+            last_cap_peak_time: now,
+            last_pb_rms_time: now,
+            last_pb_peak_time: now,
+        };
+        let (ordinary, mut managed) = graph_documents(44100);
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                while let Ok(command) = rx.recv() {
+                    let Command::Configure(change) = command else {
+                        panic!("unexpected control")
+                    };
+                    let _ = owner.configure(
+                        *change,
+                        &configs,
+                        None,
+                        |next| {
+                            Ok((
+                                admission::Negotiated {
+                                    id: next.id(),
+                                    rate: 44100,
+                                    lanes: 24,
+                                    format: AlsaSampleFormat::S24_3_LE,
+                                    period: 128,
+                                    buffer: 1024,
+                                    direct_hw: true,
+                                },
+                                (),
+                            ))
+                        },
+                        |next, ()| Ok(next.id()),
+                    );
+                }
+            });
+            let mut send = |cmd| handle_command(cmd, &data, &mut local).unwrap();
+            let reply = send(WsCommand::SetConfigJson {
+                value: ordinary.to_string(),
+            });
+            assert!(matches!(reply, WsReply::SetConfigJson {
+                result: WsResult::ConfigValidationError { message }
+            } if message.contains("Missing required")));
+            assert!(matches!(
+                send(WsCommand::SetConfig {
+                    value: yaml_serde::to_string(&managed).unwrap()
+                }),
+                WsReply::SetConfig {
+                    result: WsResult::Ok
+                }
+            ));
+            let before = data.command_sender.view();
+            managed["protection"]
+                .as_object_mut()
+                .unwrap()
+                .remove("mode");
+            let reply = send(WsCommand::SetConfigJson {
+                value: managed.to_string(),
+            });
+            assert!(matches!(reply, WsReply::SetConfigJson {
+                result: WsResult::ConfigValidationError { message }
+            } if message.contains("explicit Managed")));
+            let reply = send(WsCommand::SetConfigValue {
+                pointer: "/protection".into(),
+                value: managed["protection"].clone(),
+            });
+            assert!(matches!(reply, WsReply::SetConfigValue {
+                result: WsResult::ConfigValidationError { message }
+            } if message.contains("explicit Managed")));
+            for (value, reason) in [
+                (json!({"protection":{"mode":null}}), "explicit Managed"),
+                (
+                    json!({
+                        "devices":{"target_level":768},
+                        "protection":{"parameters":{"policies":{"hf_peak":{"targets":["tw_l"]}}}}
+                    }),
+                    "coverage",
+                ),
+                (
+                    json!({"devices":{"target_level":768}}),
+                    "restart requires retirement",
+                ),
+            ] {
+                let reply = send(WsCommand::PatchConfig { value });
+                assert!(matches!(reply, WsReply::PatchConfig {
+                    result: WsResult::ConfigValidationError { message }
+                } if message.contains(reason)));
+            }
+            assert!(Arc::ptr_eq(&before, &data.command_sender.view()));
+            assert!(matches!(
+                send(WsCommand::PatchConfig {
+                    value: json!({"title":"updated"})
+                }),
+                WsReply::PatchConfig {
+                    result: WsResult::Ok
+                }
+            ));
+            assert!(matches!(
+                send(WsCommand::SetConfigValue {
+                    pointer: "/protection/parameters/policies/hf_peak/limit_dbfs".into(),
+                    value: json!(-1.0)
+                }),
+                WsReply::SetConfigValue {
+                    result: WsResult::Ok
+                }
+            ));
+            let WsReply::GetConfigJson { value, .. } = send(WsCommand::GetConfigJson {}) else {
+                panic!()
+            };
+            let readback: serde_json::Value = serde_json::from_str(&value).unwrap();
+            assert_eq!(readback["title"], "updated");
+            assert_eq!(readback["protection"]["mode"], "Managed");
+            assert_eq!(
+                readback["protection"]["parameters"]["policies"]["hf_peak"]["limit_dbfs"],
+                -1.0
+            );
+            drop(data);
+        });
+    }
 
     #[test]
     fn parse_commands() {

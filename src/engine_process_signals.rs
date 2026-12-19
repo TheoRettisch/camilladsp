@@ -25,6 +25,7 @@ use signal_hook::{
 use std::sync::Arc;
 use std::thread;
 
+use crate::config::admission::{Command, Controller};
 use crate::engine::EXIT_FORCED;
 use crate::{ControllerMessage, SHUTDOWN_REQUESTED};
 
@@ -32,6 +33,18 @@ use crate::{ControllerMessage, SHUTDOWN_REQUESTED};
 pub fn launch_process_signals_thread(
     active_path_thread: Arc<Mutex<Option<String>>>,
     tx_command_thread: crossbeam_channel::Sender<ControllerMessage>,
+    logger: flexi_logger::LoggerHandle,
+) {
+    launch_managed(
+        active_path_thread,
+        Controller::Unbound(tx_command_thread),
+        logger,
+    );
+}
+
+pub(crate) fn launch_managed(
+    active_path_thread: Arc<Mutex<Option<String>>>,
+    tx_command_thread: Controller,
     logger: flexi_logger::LoggerHandle,
 ) {
     if let Err(e) = thread::Builder::new()
@@ -47,21 +60,20 @@ pub fn launch_process_signals_thread(
 #[cfg(not(windows))]
 pub(crate) fn reload_config(
     active_path: &Mutex<Option<String>>,
-    tx: &crossbeam_channel::Sender<ControllerMessage>,
-    requirements: Option<crate::config::graph::Requirements<'_>>,
+    controller: &Controller,
 ) -> crate::Res<()> {
     let path = active_path
         .lock()
         .clone()
         .ok_or("Config path not specified")?;
-    tx.try_send(crate::config::graph::file_candidate(&path, requirements)?)?;
+    controller.try_send(Command::Configure(Box::new(controller.file(&path)?)))?;
     Ok(())
 }
 
 #[cfg(not(windows))]
 fn monitor_signals(
     active_path_thread: Arc<Mutex<Option<String>>>,
-    tx_command_thread: crossbeam_channel::Sender<ControllerMessage>,
+    tx_command_thread: Controller,
     logger: flexi_logger::LoggerHandle,
 ) {
     let mut sigs = vec![SIGHUP, SIGUSR1];
@@ -72,12 +84,12 @@ fn monitor_signals(
         debug!("Received signal: {info}");
         match info {
             SIGHUP => {
-                if let Err(err) = reload_config(&active_path_thread, &tx_command_thread, None) {
+                if let Err(err) = reload_config(&active_path_thread, &tx_command_thread) {
                     error!("Config reload failed: {err}");
                 }
             }
             SIGUSR1 => {
-                if let Err(e) = tx_command_thread.try_send(ControllerMessage::Stop) {
+                if let Err(e) = tx_command_thread.try_send(Command::Stop) {
                     error!("Error sending stop message: {e}");
                 }
             }
@@ -90,7 +102,7 @@ fn monitor_signals(
                 info!("Shutting down");
                 exit_requested = true;
                 SHUTDOWN_REQUESTED.store(true, std::sync::atomic::Ordering::Relaxed);
-                if let Err(e) = tx_command_thread.try_send(ControllerMessage::Exit) {
+                if let Err(e) = tx_command_thread.try_send(Command::Exit) {
                     error!("Error sending exit message: {e}");
                 }
             }
@@ -101,7 +113,7 @@ fn monitor_signals(
 #[cfg(windows)]
 fn monitor_signals(
     _active_path_thread: Arc<Mutex<Option<String>>>,
-    tx_command_thread: crossbeam_channel::Sender<ControllerMessage>,
+    tx_command_thread: Controller,
     logger: flexi_logger::LoggerHandle,
 ) {
     // On windows we don't have signal_hook::iterator, so we just poll for signal...
@@ -120,7 +132,7 @@ fn monitor_signals(
             info!("Shutting down");
             exit_requested = true;
             SHUTDOWN_REQUESTED.store(true, std::sync::atomic::Ordering::Relaxed);
-            if let Err(e) = tx_command_thread.try_send(ControllerMessage::Exit) {
+            if let Err(e) = tx_command_thread.try_send(Command::Exit) {
                 error!("Error sending exit message: {e}");
             }
         }

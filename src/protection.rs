@@ -629,7 +629,7 @@ impl SignalEngine {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use serde_json::{Value, json};
     use std::time::Duration;
@@ -641,7 +641,7 @@ mod tests {
         lanes: 24,
     };
 
-    pub(super) fn parameters(split: bool) -> Parameters {
+    pub(crate) fn parameters(split: bool) -> Parameters {
         let yaml = if split {
             include_str!("../testdata/protection-split.yml")
         } else {
@@ -1772,7 +1772,7 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    fn graph_documents(rate: usize) -> (Value, Value) {
+    pub(crate) fn graph_documents(rate: usize) -> (Value, Value) {
         let ordinary = json!({
             "devices": {
                 "samplerate": rate, "chunksize": 256,
@@ -1797,24 +1797,31 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn graph_file_callers_validate_before_enqueue() {
-        use crate::config::graph::Requirements;
-        use crate::{ControllerMessage, engine, engine_process_signals};
+        use crate::config::{
+            admission::{self, Command},
+            graph,
+        };
+        use crate::{engine, engine_process_signals};
         use parking_lot::Mutex;
         use std::fs;
+        use std::sync::Arc;
 
         let dir = std::env::temp_dir().join(format!("camilladsp-graph-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();
         let file = dir.join("config.yml");
         let path = file.to_str().unwrap();
         let active = Mutex::new(Some(path.to_owned()));
-        let required = parameters(false);
-        let trusted = Some(Requirements {
-            calibration: CALIBRATION,
-            targets: &required,
-        });
-        let (tx, rx) = crossbeam_channel::bounded(10);
-        let reload =
-            |requirements| engine_process_signals::reload_config(&active, &tx, requirements);
+        let inventory = dir.join("inventory.yml");
+        fs::write(
+            &inventory,
+            json!({"calibration":CALIBRATION.0, "targets":parameters(false)}).to_string(),
+        )
+        .unwrap();
+        let required = Arc::new(graph::load_requirements(inventory.to_str().unwrap()).unwrap());
+        fs::remove_file(inventory).unwrap();
+        let (trusted, rx, _) = admission::channel(Some(&required));
+        let (missing, empty, _) = admission::channel(None);
+        let reload = |controller| engine_process_signals::reload_config(&active, controller);
 
         for rate in [44100, 48000] {
             let (ordinary, mut managed) = graph_documents(rate);
@@ -1832,11 +1839,20 @@ mod tests {
             let write =
                 |doc: &Value| fs::write(&file, yaml_serde::to_string(doc).unwrap()).unwrap();
             write(&managed);
-            let startup =
-                |requirements| engine::queue_initial_config(Some(path), &tx, requirements);
-            assert!(startup(None).unwrap_err().to_string().contains("trusted"));
-            assert!(reload(None).unwrap_err().to_string().contains("trusted"));
-            assert!(rx.is_empty());
+            let startup = |controller| engine::queue_initial_config(Some(path), controller);
+            assert!(
+                startup(&missing)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("trusted")
+            );
+            assert!(
+                reload(&missing)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("trusted")
+            );
+            assert!(empty.is_empty());
 
             if cfg!(any(feature = "threaded-alsa", camillafloat_f32)) {
                 let reason = if cfg!(feature = "threaded-alsa") {
@@ -1844,8 +1860,8 @@ mod tests {
                 } else {
                     "f64"
                 };
-                assert!(startup(trusted).unwrap_err().to_string().contains(reason));
-                assert!(reload(trusted).unwrap_err().to_string().contains(reason));
+                assert!(startup(&trusted).unwrap_err().to_string().contains(reason));
+                assert!(reload(&trusted).unwrap_err().to_string().contains(reason));
                 assert!(rx.is_empty());
                 continue;
             }
@@ -1855,27 +1871,29 @@ mod tests {
                 json!(taps.canonicalize().unwrap());
             let expected: crate::config::graph::Graph = serde_json::from_value(resolved).unwrap();
             let receive = |coeffs: &[crate::CamillaFloat]| {
-                let ControllerMessage::ConfigChanged(conf, impulses) = rx.try_recv().unwrap()
-                else {
+                let Command::Configure(change) = rx.try_recv().unwrap() else {
                     panic!("expected a configuration command");
                 };
-                assert_eq!(*conf, expected.config);
-                assert_eq!(impulses.get("fir").unwrap(), coeffs);
+                let prepared = change.prepared;
+                assert_eq!(prepared.graph(), &expected);
+                assert_eq!(prepared.plan().geometry(), Geometry { rate, ..GEOMETRY });
+                assert_eq!(prepared.plan().parameters(), &required.targets);
+                assert_eq!(prepared.impulses().get("fir").unwrap(), coeffs);
                 assert!(rx.is_empty());
             };
-            startup(trusted).unwrap();
+            startup(&trusted).unwrap();
             // Change the file before inspecting the first command and reloading.
             fs::write(&taps, "0.125\n").unwrap();
             receive(&[0.5, -0.25]);
-            reload(trusted).unwrap();
+            reload(&trusted).unwrap();
             receive(&[0.125]);
 
             let reject = |doc: &Value, reason: &str| {
                 write(doc);
-                let err = startup(trusted).unwrap_err();
+                let err = startup(&trusted).unwrap_err();
                 assert!(err.to_string().contains(reason), "{err}");
                 assert!(rx.is_empty());
-                let err = reload(trusted).unwrap_err();
+                let err = reload(&trusted).unwrap_err();
                 assert!(err.to_string().contains(reason), "{err}");
                 assert!(rx.is_empty(), "SIGHUP queued {reason}");
             };
@@ -1916,6 +1934,184 @@ mod tests {
             reject(&managed, "bypassed");
         }
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(all(
+        target_os = "linux",
+        not(feature = "threaded-alsa"),
+        not(camillafloat_f32)
+    ))]
+    #[test]
+    fn graph_installation_rechecks_transport_and_the_retired_prefix() {
+        use crate::config::{
+            AlsaSampleFormat,
+            admission::{self, Negotiated},
+            graph::{Prepared, Requirements, Retirement, State},
+        };
+        use std::sync::Arc;
+        let required = Arc::new(Requirements {
+            calibration: CALIBRATION.0,
+            targets: parameters(false),
+        });
+        let (controller, _rx, mut owner) = admission::channel(Some(&required));
+        let shared = crate::SharedConfigs {
+            active: Default::default(),
+            previous: Default::default(),
+        };
+        let prepare = |doc: &Value| {
+            controller.prepare(
+                serde_json::from_value(doc.clone()).unwrap(),
+                None,
+                controller.view(),
+            )
+        };
+        let negotiated = |next: &Prepared, rate| Negotiated {
+            id: next.id(),
+            rate,
+            lanes: 24,
+            format: AlsaSampleFormat::S24_3_LE,
+            period: 128,
+            buffer: 1024,
+            direct_hw: true,
+        };
+        let ack = |next: &Prepared, ()| Ok(next.id());
+        let (ordinary, mut managed) = graph_documents(48000);
+        managed["devices"]["playback"]["device"] = json!("null");
+        managed["devices"]["playback"]["format"] = json!("S24_3_LE");
+        managed["protection"]["parameters"]["policies"]["power"] = json!({
+            "kind":"short_power","targets":["tw_l"],"limit_dbfs":-6.0,"tau_s":0.1
+        });
+        // The real ALSA null plugin accepts these parameters but has no hardware ring.
+        let error = owner
+            .configure(
+                prepare(&managed).unwrap(),
+                &shared,
+                None,
+                crate::alsa_backend::device::open_managed,
+                |_, _| panic!("plugin reached installation"),
+            )
+            .unwrap_err();
+        assert!(error.to_string().contains("direct hardware PCM"), "{error}");
+        assert!(shared.active.lock().is_none());
+        let stale = prepare(&managed).unwrap();
+        let initial = prepare(&managed).unwrap();
+        let first = initial.prepared.id();
+        let r48 = |next: &Prepared| Ok((negotiated(next, 48000), ()));
+        owner.configure(initial, &shared, None, r48, ack).unwrap();
+        let run = owner.installed();
+        assert_eq!(run.id(), first);
+        let mut samples = vec![vec![0.0; 256]; 24];
+        samples[0][37] = 1.0;
+        assert_eq!(
+            run.detector()
+                .process(&mut samples, 256, Main::Observable, true),
+            Output::Silence
+        );
+        let fault = run.detector().fault().unwrap();
+        let power = heat(run.detector());
+        assert!(power.0 > 0.0);
+        let end = run.boundary();
+        let view = controller.view();
+        assert!(
+            owner
+                .configure(stale, &shared, None, r48, ack)
+                .unwrap_err()
+                .to_string()
+                .contains("Stale")
+        );
+        let err = owner
+            .configure(prepare(&managed).unwrap(), &shared, None, r48, |_, ()| {
+                Ok(first)
+            })
+            .unwrap_err();
+        assert!(err.to_string().contains("different graph"));
+        let retired = |id, end| {
+            Some((
+                Retirement {
+                    id,
+                    inhibited: true,
+                    output_retired: true,
+                    commands_retired: true,
+                    evidence_retired: true,
+                },
+                end,
+            ))
+        };
+        managed["devices"]["samplerate"] = json!(44100);
+        let err = owner
+            .configure(
+                prepare(&managed).unwrap(),
+                &shared,
+                retired(first, end),
+                r48,
+                ack,
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("Negotiated"), "{err}");
+        assert!(Arc::ptr_eq(&view, &controller.view()));
+        let run = owner.installed();
+        assert_eq!(run.boundary(), end);
+        assert_eq!(run.state(), State::Held);
+        assert_eq!(run.detector().fault(), Some(fault));
+        assert_eq!(heat(run.detector()), power);
+        let r44 = |next: &Prepared| Ok((negotiated(next, 44100), ()));
+        owner
+            .configure(
+                prepare(&managed).unwrap(),
+                &shared,
+                retired(first, end),
+                r44,
+                ack,
+            )
+            .unwrap();
+        let run = owner.installed();
+        let second = run.id();
+        assert_ne!(second, first);
+        assert_eq!(run.plan().geometry().rate, 44100);
+        let before_stop = run.boundary();
+        owner.stop(&shared);
+        assert!(shared.active.lock().is_none());
+        let previous = controller.view().previous.clone().unwrap();
+        let recovery = || {
+            controller
+                .prepare((*previous).clone(), None, controller.view())
+                .unwrap()
+        };
+        let err = owner
+            .configure(recovery(), &shared, retired(second, before_stop), r44, ack)
+            .unwrap_err();
+        assert!(err.to_string().contains("final assessment"));
+        let stopped = owner.installed().boundary();
+        let err = owner
+            .configure(recovery(), &shared, retired(second, stopped), r48, ack)
+            .unwrap_err();
+        assert!(err.to_string().contains("Negotiated"));
+        assert_eq!(owner.installed().state(), State::Stopped);
+        assert!(controller.view().active.is_none());
+        assert!(
+            prepare(&ordinary)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("Missing required")
+        );
+        managed["protection"]["mode"] = json!("SignalOnly");
+        assert!(
+            prepare(&managed)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("explicit Managed")
+        );
+        owner
+            .configure(recovery(), &shared, retired(second, stopped), r44, ack)
+            .unwrap();
+        let run = owner.installed();
+        assert_ne!(run.id(), second);
+        assert_eq!(run.state(), State::Held);
+        assert_eq!(run.detector().observation().baseline_end(), None);
+        assert_eq!(run.detector().fault(), Some(fault));
+        assert_eq!(heat(run.detector()), power);
     }
 
     #[cfg(target_os = "linux")]
