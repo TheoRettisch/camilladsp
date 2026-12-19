@@ -86,6 +86,41 @@ impl Binding {
     }
 }
 
+/// Supplied independently of the file. The executable has no trusted source yet.
+#[derive(Clone, Copy)]
+pub(crate) struct Requirements<'a> {
+    pub calibration: CalibrationId,
+    pub targets: &'a Parameters,
+}
+
+/// Check the file before either caller submits it. The v5 command carries the
+/// resolved pipeline (including its guard reference) and the validated taps.
+/// It cannot carry an installed guard or attest negotiated device capabilities.
+pub(crate) fn file_candidate(
+    path: &str,
+    requirements: Option<Requirements<'_>>,
+) -> Res<crate::ControllerMessage> {
+    let document = std::fs::read_to_string(path)
+        .map_err(|err| format!("Could not read config file '{path}': {err}"))?;
+    let graph = yaml_serde::from_str(&document)?;
+    let requirements = requirements.ok_or("Missing trusted protection requirements")?;
+    let (binding, _plan) = Binding::admit(
+        graph,
+        Some(path),
+        requirements.calibration,
+        requirements.targets,
+    )?;
+    Ok(crate::ControllerMessage::ConfigChanged(
+        Box::new(binding.graph.config),
+        binding.impulses,
+    ))
+}
+
+/// No configuration-only command can establish a managed installation.
+pub(crate) fn require_installation() -> Res<()> {
+    Err("Managed playback installation is unavailable".into())
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
     Held,

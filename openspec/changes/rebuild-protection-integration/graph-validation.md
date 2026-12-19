@@ -407,14 +407,176 @@ Tests seed the actual section 3 detector in memory. Existing
 on untargeted output. No input grants opening rights. Retirement facts are supplied by the
 replay. Actual inhibition, queue disposal and command and evidence reconciliation remain unproved.
 
-The [startup and standby loop](../../../src/engine.rs#L329-L343),
-[SIGHUP](../../../src/engine_process_signals.rs#L60-L70),
-[WebSocket edits](../../../src/websocket_server/mod.rs#L1367-L1453) and
-[submission](../../../src/websocket_server/utils.rs#L34-L61) still use ordinary Configuration.
-[Device restart and Stop](../../../src/engine.rs#L156-L177) and
-[reentry](../../../src/engine.rs#L418-L491) have no managed installation acknowledgement.
-Next, verify admission at one real caller before enqueue, starting with file load and SIGHUP
-under a no-activation test. Verify trusted coverage and the exact installed graph, FIRs,
-negotiated geometry and backend, failed reopen, durable faults and history, and independent
-retirement across all callers before closing 4.1. Activation requires §§4–6 together. No timing,
-device, hardware or production qualification. DSP 2.6 and Watchdog WP1 remain blocked.
+At `b097f1c` startup and SIGHUP still used ordinary configuration. The following comparison
+supersedes those two caller gaps only.
+
+## File admission and retirement
+
+19 December 2026 · [Workstream B](../../../../CamillaWatchdog/openspec/deferred/native-protection-integration-planning/phase-1/integrated-playback.md#b-managed-dsp-admission)
+· [Inputs](phase-1-b/retirement.sha256) · [Receiver and crash rows](phase-1-b/capture/retirement.ndjson.xz)
+· [Private replay changes](phase-1-b/retirement.patch)
+
+**4.1 remains open. Activation is disabled.** Both rates passed the file boundary and conditional
+device-free recovery checks. Closure, last effect and inhibition were injected. Keep strict
+withdrawal and inhibition without independent evidence. No physical, target timing or A3 credit.
+
+| Hz | Startup and SIGHUP with independent inventory | First old lane 4 sample, retained FIR | Cleared mock output |
+|---:|---|---|---|
+| 44,100 | Resolved pair matched, four FIRs matched, 12 invalid variants refused per caller | DSP 89,856, offset 0 | Both crashes clean at DSP 2,048 |
+| 48,000 | Resolved pair matched, no file FIRs, same refusals | DSP 97,536, offset 0 | Both crashes clean at DSP 2,048 |
+
+### Command receiver
+
+At `b097f1c` the first divergence was the initial ordinary graph reaching the queue. SIGHUP
+also queued it. Both refused the managed document. Now [startup](../../../src/engine.rs#L306-L316)
+and the [SIGHUP arm](../../../src/engine_process_signals.rs#L66-L95) use
+[one file check](../../../src/config/graph.rs#L91-L122) before sending. With no trusted inventory
+the executable refuses both. Only the controlled callers supplied the independent parity
+requirements and calibration 1. No file may supply its own minimum. The build, standard ALSA
+selection, f64, resolved geometry, guard, coverage and plan were checked without opening a device.
+
+The [regression](../../../src/protection.rs#L1799-L1928) uses the real bounded command channel,
+a temporary YAML document and a finite signal iterator. It checks the complete resolved v5
+configuration, including the final guard reference. Changing the relative, tokenized FIR between
+sends left the first cache at [0.5, −0.25] and the second at [0.125]. Threaded ALSA and f32
+queued neither. The file test replaces the simulated YAML load. The JSON preview check remains.
+
+In separate private exports of the before and current callers, the receiver drained the startup
+command, ran the signal monitor synchronously with one SIGHUP, drained again and returned before
+thread launch. No OS signal delivery was tested. The [pair conversion](#replay-the-retained-pair)
+verified the original catalog and assets. Both R44 commands carried all four decoded FIRs
+(4,096 / 256 / 4,096 / 256 taps in mid HP, mid LP, sub LP, tweeter HP order). Each matched
+the original bytes. Both R48 commands followed the 44,100 Hz override in the extra trial.
+An initial comparison of serialized bytes differed on map order. Comparing decoded values
+confirmed equality. The recorded hashes use sorted JSON keys and do not claim installed identity.
+
+Each ordinary graph, SignalOnly, omitted or null mode, missing right peak, bypass, duplicate,
+post-guard step, disabled switch, width 23, excessive chunk and Stdout failed startup (101)
+and left the reload receiver empty. Rejected reloads have no command to alter the installed
+state. The [held preview sequence](../../../src/protection.rs#L2022) separately checks graph,
+plan, ID, hold, boundary, peak latch and nonzero power. There is no live installed-state proof.
+
+The v5 command carries configuration and taps only. The compiled guard plan and declaration
+do not travel in it. [Standby](../../../src/engine.rs#L443) refuses installation and
+[run](../../../src/engine.rs#L104) blocks startup before device or processing work. Ordinary
+offline validation remains available. WebSocket submissions still use the ordinary queue.
+Remaining work includes trusted provisioning, standby and WebSocket YAML/JSON, patch and pointer
+edits, implicit restart, failed reopen, recovery and Stop/reentry. Bind the complete prepared
+plan and FIRs, negotiated geometry and capabilities to acknowledged installation. Verify
+retirement and history across callers. Keep §§4–6, DSP 2.6 and WP1 gated. No changes to
+processing, either ALSA implementation, the WebSocket protocol or the historical replay.
+
+### Signal history and owner loss
+
+The [independent exchange](phase-1-b/README.md#exact-exchange) reproduced its original pages,
+faults and scores. The private Rust probe uses the real detector, FftConv and S24_3_LE converter
+with the prior scratch instrumentation. A separate Watchdog process reads the retained page,
+checks its own catalog and alone sends the four controls. The DSP wrapper, driver and mock sink
+share a Python process. The writer, Manager, Controller, independent actuator and platform
+observations are scripted. No actual PCM call, native peer authentication or hardware action.
+
+* In the separate mixed trial W verified all seven findings, rejected OPEN 23, observed held
+  ends 96,768 / 97,024 / 97,280 and settled RESET 24 once at 97,280 against floor 97,024.
+  Reset advanced 4 → 5 with heat intact and output held. OBSERVE 25 and all 96,000 credited
+  frames preceded OPEN 26. The earlier retrip rejected 24. Both later delivery orders retained
+  trip 2. The lost-result and equal-order controls remain critical.
+* In the original marker trial all 17 old samples returned in the first reopened candidate
+  through retained FftConv history despite reset and full qualification. No such block was
+  offered. Fresh FIR alone admitted input 256 at DSP 1,536 from the queue, or input 264 at
+  DSP 1,656 (offset 120) from partial capture. Both contaminated held qualification. These are
+  measured sample positions in the parity replay. Its earlier strict cut remains unproved.
+* New trials use the [WP0 identities](../../../../CamillaWatchdog/openspec/changes/native-wp0-replays.md#common-input-and-verdict),
+  b1/n1 MONOTONIC origin 1,000,000,000 ns, 256 × 24 and binding 5 (peaks and power).
+  HOLD, OBSERVE, baseline, 512 credited frames and OPEN precede the writer comparison.
+  Manager starts established. Python starts with authorized silence. Live release, settled
+  sense, protection, optical isolation and both acquisitions are assumptions. Progress +8 ms,
+  authorization +10, dispatch +10.100, acceptance +10.300 and return +10.400 are scripts.
+  Notice arrives at +10.500. Only the scorer gets loss times. No renewal or retry.
+* For both deaths the identical delayed-notice script violates strict dispatch at before,
+  at-auth, gap and at-dispatch. In particular +10.050 precedes the call by 50 µs.
+  Inflight (+10.200) and accepted (+10.350) meet ordering alone. The DSP cannot stop a private
+  pre-notice dispatch or certify eligibility. A owns the real writer comparison. No transfer
+  of the guest round 112 or 64-frame observation.
+* On destination 14, demand 12, aggregate [256,512) maps to X revision 13 [256,512) for
+  Manager and [0,256) for Python. Full debits 256. Prefix17 debits [256,273) once and cancels
+  [273,512), corresponding to music [256,273) or [0,17). Neither cancellation nor possible
+  capture proves playback. Unknown has no reliable acceptance or return at +11 ms. Quarantine
+  the whole offer, including in its no-death twin. The separate stall end is +18 ms.
+* At notice the old sink froze at 8,448. In known crash branches eight markers reached the
+  inhibited FIR at DSP [1,024,1,280), five remained queued and four in partial capture.
+  W survived Manager loss. For Python the old W process exited, D disconnected and no missing
+  owner issued a receipt. A qualified replacement pair and exclusion of hidden loss remain
+  external prerequisites. The positive branch launches a fresh independent W endpoint.
+* The private retirement decision required the old instance, pipeline, backend, attempt, demand
+  and destination (1/2/3/8/12/14), inhibition, exclusive closure, settled operations, disposal,
+  retired output, commands and evidence, a qualified W and a last effect strictly before
+  capture disposal. Surviving access, unknown or equal last effect, wrong destination, missing
+  inhibition or missing replacement refused recovery. Full branches withheld the last bound.
+  The cleared prefix supplied +17 ms last effect and +19 disposal at +20. **These facts were
+  injected, never earned by D.** C must bound surviving access and delayed effects. Controller
+  must authorize reconstruction. W must independently establish shutdown, protection continuity
+  and replacement eligibility. No automatic music restart.
+* Only the no-trip crash fixture rebuilds. It cleared both input stores, rebuilt the FIR and
+  transferred the detector plan with identical nonzero short and long heat. Pipeline/backend
+  became 3/4, destination 15, fresh proof and OBSERVE advanced attempt 8 → 9. Baseline ended
+  at 1,536. Both owners required 512 new frames. No stale marker appeared through qualification.
+  The first PRE_RELEASE candidate [2,048,2,304) matched all 18,432 expected bytes at mock
+  output [16,384,16,640). A separate scripted release, new Play and grant on demand 13 preceded
+  the next clean block. This exercises the affected DSP state, not the full Manager graph.
+* The first R44 Manager rebuild exposed an OBSERVE revision rejection. The W prototype consumed
+  the new attempt at HOLD. Preserve the pending change through HOLD and consume it on OBSERVE.
+  The private patch also registers the replacement frontier. The failed trace remains in
+  `next/initial`. Per rate 25 known-outcome healthy twins produced useful signal without false
+  interruption. Two no-death unknowns quarantined. Crash outcomes were 23 refusals, two
+  quarantines and two clean first outputs. No checkout or deployment credit.
+
+### Reproduce the file and recovery comparison
+
+Run from `/home/ozie/carmilla/camilladsp-protected`. All six reference HEADs matched the
+handover (DSP b097f1c, Watchdog 63462ea, Backend f9fbb2e, IPC 2268d29, Controller 3cf1a8b,
+Buildroot 91eb667). The register had working edits and the assignment was untracked. The
+manifest hashes the actual inputs. No sibling edits. Historical exchange pins remain DSP
+1ec4b6b and Watchdog fda9ba4. Only scratch copies receive the patches.
+
+Private review root `/tmp/carmilla-b.ncawRmCo`. See `inputs.sha256`, `outputs.sha256`,
+`implementation.patch`, `final/call/caller.ndjson`, `review/expected.json` and
+`review/capture/{events.ndjson,wire.ndjson.xz,comparison.ndjson,scores.ndjson,cost.ndjson}`.
+The compressed checkout rows concatenate the receiver and comparison files. Join fresh trials
+by case, variant, rate, attempt, outcome, retirement, fixture and control. Events give original
+intervals, bindings and producer/observer attempts. The scorer records private loss and order
+separately. Host driver user/system CPU was 4.082/1.405 s and children 30.346/3.411 s for the
+whole extended replay. Voluntary/involuntary switches were 91,929/2,140 and 90,084/5,825.
+No wake attribution. Host time and synthetic clocks are separate.
+
+~~~bash
+set -euo pipefail
+p=openspec/changes/rebuild-protection-integration/phase-1-b
+s=/tmp/carmilla-b.ncawRmCo
+sha256sum --quiet -c "$p/retirement.sha256"
+(cd "$p" && sha256sum --quiet -c SHA256SUMS)
+cargo test --lib protection::tests::graph_
+cargo test --features threaded-alsa --lib protection::tests::graph_
+RUSTFLAGS="--cfg camillafloat_f32" cargo test --lib protection::tests::graph_
+openspec validate rebuild-protection-integration --strict
+if [[ -d "$s/review" ]]; then
+    (cd "$s/review" && python3 -B score.py | cmp - capture/scores.ndjson)
+fi
+
+# Fresh private exports, cached crates, tools and lockfile as above
+out=$(mktemp -d)
+mkdir "$out/base"
+sed -n '/^--- \/dev\/null/,$p' "$p/retirement.patch" | (cd "$out" && patch -F0 -p1)
+bash "$p/replay.sh" "$out/base"
+bash "$out/callers.sh" "$out"
+bash "$out/compare.sh" "$out/base" "$out/review"
+cat "$out/call/caller.ndjson" "$out/review/capture/comparison.ndjson" |
+    cmp - <(xz -dc "$p/capture/retirement.ndjson.xz")
+~~~
+
+Repeated the [workspace sequence and Linux checks](#reproduction-and-checks) and
+[isolated packaging](#packaging). Formatting, check, all-target all-feature Clippy and package
+verification passed. Default, PipeWire and debug with secure WebSocket each passed 363 engine
+and 48 schema tests. f32 passed 361 and 48. Threaded ran both applicable graph tests. The
+OpenAPI schema suite, generated documents and strict schema Clippy passed. Both strict workspace
+Clippy commands again failed only on the two existing ALSA `DeviceIter` deprecations. No lint
+suppression, hardware E2E or non-host CI. Strict change validation and diff checks passed.

@@ -101,6 +101,7 @@ pub fn run(
         }
     };
 
+    config::graph::require_installation()?;
     let (mut pipeline, rx_status) = start_pipeline(&active_config, &status_structs);
 
     loop {
@@ -302,6 +303,17 @@ pub fn run(
     }
 }
 
+pub(crate) fn queue_initial_config(
+    path: Option<&str>,
+    tx: &crossbeam_channel::Sender<ControllerMessage>,
+    requirements: Option<config::graph::Requirements<'_>>,
+) -> crate::Res<()> {
+    if let Some(path) = path {
+        tx.try_send(config::graph::file_candidate(path, requirements)?)?;
+    }
+    Ok(())
+}
+
 /// Entry point for the full CamillaDSP engine: initialises state, spawns threads, and runs until exit.
 /// Returns a process exit code (one of `EXIT_OK`, `EXIT_BAD_CONFIG`, etc.).
 pub fn run_engine(engine_params: EngineConfig, logger: flexi_logger::LoggerHandle) -> i32 {
@@ -326,20 +338,9 @@ pub fn run_engine(engine_params: EngineConfig, logger: flexi_logger::LoggerHandl
     wasapi::initialize_mta().unwrap();
 
     let (tx_command, rx_command) = crossbeam_channel::bounded(10);
-    if let Some(path) = &configname {
-        match config::load_validate_config(path) {
-            Ok((conf, impulses)) => {
-                debug!("Config is valid");
-                tx_command
-                    .send(ControllerMessage::ConfigChanged(Box::new(conf), impulses))
-                    .unwrap();
-            }
-            Err(err) => {
-                error!("{err}");
-                debug!("Exiting due to config error");
-                return EXIT_BAD_CONFIG;
-            }
-        }
+    if let Err(err) = queue_initial_config(configname.as_deref(), &tx_command, None) {
+        error!("Initial configuration error: {err}");
+        return EXIT_BAD_CONFIG;
     }
 
     let active_config_path = Arc::new(Mutex::new(configname));
@@ -441,6 +442,13 @@ pub fn run_engine(engine_params: EngineConfig, logger: flexi_logger::LoggerHandl
             debug!("Waiting to receive a command");
             match rx_command.recv() {
                 Ok(ControllerMessage::ConfigChanged(new_conf, _impulses)) => {
+                    if let Err(err) = config::graph::require_installation() {
+                        error!("{err}");
+                        if !wait {
+                            return EXIT_BAD_CONFIG;
+                        }
+                        continue;
+                    }
                     debug!("Config change command received");
                     // The impulse responses are dropped rather than parked with
                     // the config. Nothing says how long it will sit here before

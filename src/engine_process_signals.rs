@@ -53,19 +53,33 @@ fn monitor_signals(
     let mut sigs = vec![SIGHUP, SIGUSR1];
     sigs.extend(TERM_SIGNALS);
     let mut signals = SignalsInfo::<SignalOnly>::new(&sigs).unwrap();
+    dispatch_signals(
+        signals.forever(),
+        &active_path_thread,
+        &tx_command_thread,
+        &logger,
+        None,
+    );
+}
+
+#[cfg(not(windows))]
+pub(crate) fn dispatch_signals(
+    signals: impl Iterator<Item = i32>,
+    active_path: &Mutex<Option<String>>,
+    tx_command_thread: &crossbeam_channel::Sender<ControllerMessage>,
+    logger: &flexi_logger::LoggerHandle,
+    requirements: Option<crate::config::graph::Requirements<'_>>,
+) {
     let mut exit_requested = false;
-    for info in &mut signals {
+    for info in signals {
         debug!("Received signal: {info}");
         match info {
             SIGHUP => {
-                let path = (*active_path_thread.lock()).clone();
+                let path = active_path.lock().clone();
                 if let Some(path) = path {
-                    match crate::config::load_validate_config(path.as_str()) {
-                        Ok((conf, impulses)) => {
-                            debug!("Config is valid");
-                            if let Err(e) = tx_command_thread.try_send(
-                                ControllerMessage::ConfigChanged(Box::new(conf), impulses),
-                            ) {
+                    match crate::config::graph::file_candidate(&path, requirements) {
+                        Ok(command) => {
+                            if let Err(e) = tx_command_thread.try_send(command) {
                                 error!("Error sending reload message: {e}");
                             }
                         }

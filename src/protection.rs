@@ -1796,6 +1796,139 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn graph_file_callers_validate_before_enqueue() {
+        use crate::config::graph::Requirements;
+        use crate::{ControllerMessage, engine, engine_process_signals};
+        use parking_lot::Mutex;
+        use signal_hook::consts::SIGHUP;
+        use std::fs;
+
+        let dir = std::env::temp_dir().join(format!("camilladsp-graph-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let file = dir.join("config.yml");
+        let path = file.to_str().unwrap();
+        let active = Mutex::new(Some(path.to_owned()));
+        let (_, logger) = flexi_logger::Logger::try_with_str("off")
+            .unwrap()
+            .build()
+            .unwrap();
+        let required = parameters(false);
+        let trusted = Some(Requirements {
+            calibration: CALIBRATION,
+            targets: &required,
+        });
+        let (tx, rx) = crossbeam_channel::bounded(10);
+        let reload = |requirements| {
+            engine_process_signals::dispatch_signals(
+                std::iter::once(SIGHUP),
+                &active,
+                &tx,
+                &logger,
+                requirements,
+            );
+        };
+
+        for rate in [44100, 48000] {
+            let (ordinary, mut managed) = graph_documents(rate);
+            managed["filters"] = json!({"fir":{"type":"Conv","parameters":{
+                "type":"Raw", "filename":"taps-$samplerate$.txt"
+            }}});
+            managed["pipeline"] = json!([
+                {"type":"Mixer","name":"out"},
+                {"type":"Filter","names":["fir"]},
+                {"type":"Processor","name":"guard_$channels$"}
+            ]);
+            managed["protection"]["name"] = json!("guard_4");
+            let taps = dir.join(format!("taps-{rate}.txt"));
+            fs::write(&taps, "0.5\n-0.25\n").unwrap();
+            let write =
+                |doc: &Value| fs::write(&file, yaml_serde::to_string(doc).unwrap()).unwrap();
+            write(&managed);
+            let startup =
+                |requirements| engine::queue_initial_config(Some(path), &tx, requirements);
+            assert!(startup(None).unwrap_err().to_string().contains("trusted"));
+            reload(None);
+            assert!(rx.is_empty());
+
+            let initial = startup(trusted);
+            // Change the file before reload. Each command must carry its own validated taps.
+            fs::write(&taps, "0.125\n").unwrap();
+            reload(trusted);
+            if cfg!(any(feature = "threaded-alsa", camillafloat_f32)) {
+                let reason = if cfg!(feature = "threaded-alsa") {
+                    "standard ALSA"
+                } else {
+                    "f64"
+                };
+                assert!(initial.unwrap_err().to_string().contains(reason));
+                assert!(rx.is_empty());
+                continue;
+            }
+            initial.unwrap();
+            managed["pipeline"][2]["name"] = json!("guard_4");
+            managed["filters"]["fir"]["parameters"]["filename"] =
+                json!(taps.canonicalize().unwrap());
+            let expected: crate::config::graph::Graph =
+                serde_json::from_value(managed.clone()).unwrap();
+            for coeffs in [&[0.5, -0.25][..], &[0.125]] {
+                let ControllerMessage::ConfigChanged(conf, impulses) = rx.try_recv().unwrap()
+                else {
+                    panic!("expected a configuration command");
+                };
+                assert_eq!(*conf, expected.config);
+                assert_eq!(impulses.get("fir").unwrap(), coeffs);
+            }
+            assert!(rx.is_empty());
+
+            let reject = |doc: &Value, reason: &str| {
+                write(doc);
+                let err = startup(trusted).unwrap_err();
+                assert!(err.to_string().contains(reason), "{err}");
+                assert!(rx.is_empty());
+                reload(trusted);
+                assert!(rx.is_empty(), "SIGHUP queued {reason}");
+            };
+            reject(&ordinary, "Missing required");
+            for (patch, reason) in [
+                (
+                    json!({"protection":{"mode":"SignalOnly"}}),
+                    "explicit Managed",
+                ),
+                (json!({"protection":{"mode":null}}), "explicit Managed"),
+                (
+                    json!({"protection":{"parameters":{"policies":{"hf_peak":{"targets":["tw_l"]}}}}}),
+                    "coverage",
+                ),
+                (
+                    json!({"devices":{"chunksize":65536}}),
+                    "processing capacity",
+                ),
+                (
+                    json!({"devices":{"playback":{"type":"Stdout","device":null,"format":"S16_LE"}}}),
+                    "standard ALSA",
+                ),
+            ] {
+                let mut changed = managed.clone();
+                json_patch::merge(&mut changed, &patch);
+                reject(&changed, reason);
+            }
+            let mut duplicate = managed.clone();
+            duplicate["pipeline"]
+                .as_array_mut()
+                .unwrap()
+                .push(managed["pipeline"][2].clone());
+            reject(&duplicate, "Duplicate guard");
+            let mut misplaced = managed.clone();
+            misplaced["pipeline"].as_array_mut().unwrap().swap(1, 2);
+            reject(&misplaced, "final step");
+            managed["pipeline"][2]["bypassed"] = json!(true);
+            reject(&managed, "bypassed");
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn graph_admission_requires_managed_coverage_and_standard_alsa() {
         use crate::config::graph::{Graph, Preview, State};
 
@@ -1806,32 +1939,25 @@ mod tests {
         };
         for rate in [44100, 48000] {
             let (ordinary, managed) = graph_documents(rate);
-            // File-style YAML and standby JSON must both reach admission after parsing.
-            let yaml = yaml_serde::to_string(&managed).unwrap();
-            let graph = yaml_serde::from_str(&yaml).unwrap();
-            for result in [
-                Preview::prepare(graph, Some("startup.yml"), CALIBRATION, &required),
-                prepare(managed.clone()),
-            ] {
-                if cfg!(feature = "threaded-alsa") {
-                    assert!(result.err().unwrap().to_string().contains("standard ALSA"));
-                } else if cfg!(camillafloat_f32) {
-                    assert!(result.err().unwrap().to_string().contains("f64"));
-                } else {
-                    let mut preview = result.unwrap();
-                    assert_eq!(preview.state(), State::Held);
-                    assert_eq!(
-                        preview.detector().observation().context(),
-                        Context::PreRelease
-                    );
-                    let plan = preview.plan();
-                    assert_eq!(plan.geometry(), Geometry { rate, ..GEOMETRY });
-                    assert_eq!(plan.revision(), Revision::Corrected);
-                    assert_eq!(
-                        plan.required_frames(),
-                        if rate == 44100 { 88320 } else { 96000 }
-                    );
-                }
+            let result = prepare(managed.clone());
+            if cfg!(feature = "threaded-alsa") {
+                assert!(result.err().unwrap().to_string().contains("standard ALSA"));
+            } else if cfg!(camillafloat_f32) {
+                assert!(result.err().unwrap().to_string().contains("f64"));
+            } else {
+                let mut preview = result.unwrap();
+                assert_eq!(preview.state(), State::Held);
+                assert_eq!(
+                    preview.detector().observation().context(),
+                    Context::PreRelease
+                );
+                let plan = preview.plan();
+                assert_eq!(plan.geometry(), Geometry { rate, ..GEOMETRY });
+                assert_eq!(plan.revision(), Revision::Corrected);
+                assert_eq!(
+                    plan.required_frames(),
+                    if rate == 44100 { 88320 } else { 96000 }
+                );
             }
 
             let mut absent = ordinary.clone();

@@ -1,0 +1,827 @@
+--- a/dsp/src/protection/probe.rs
++++ b/dsp/src/protection/probe.rs
+@@ -91,4 +91,10 @@
+                 row["cool"] = json!(format!("{:?}", dsp.cool(interval)));
+             }
++            "retire" => {
++                let plan = Plan::compile(dsp.plan().parameters().clone(), geometry, CalibrationId(1))?;
++                dsp.install_after_retirement(plan)?;
++                dsp.begin(Context::PreRelease);
++                fir = None;
++            }
+             "fir" => {
+                 let mut taps = vec![0.; q["delay"].as_u64().unwrap() as usize + 1];
+@@ -143,4 +149,10 @@
+                 row = json!({"input_mask":mask(&before),"output":format!("{out:?}"),
+                     "output_mask":mask(&a),"unchanged":before==a});
++                if q["qualification"] == true || q["pcm"] == true {
++                    let hits: Vec<_> = before[4].iter().enumerate()
++                        .filter(|(_, s)| s.abs() >= 0.5 / 65536.)
++                        .map(|(i, s)| (i, (s * 65536.).round() as i32)).collect();
++                    row["markers"] = json!(hits);
++                }
+                 if q["pcm"] == true || q["ignore"] == true {
+                     row["sample"] = json!(a[0][37]);
+--- a/dsp.py
++++ b/dsp.py
+@@ -86,5 +86,59 @@
+
+     def epoch(self):
+-        return self.inc, self.binding, self.rate, 2, 3, self.reset, self.attempt, 10, "standard"
++        return (
++            self.inc,
++            self.binding,
++            self.rate,
++            self.period + 1,
++            self.period + 2,
++            self.reset,
++            self.attempt,
++            10,
++            "standard",
++        )
++
++    def disconnect(self):
++        self.open_floor = self.candidate = None
++        self.observing = False
++        self.state = self.step("gap")
++
++    def retire(self, evidence, now, queue, partial):
++        # Supplied external bounds, not a local inference from WAV samples or timeouts.
++        f = evidence
++        require(
++            not self.open
++            and not self.pending
++            and not self.candidate
++            and not self.trip
++            and self.period == 1
++            and f["old"] == [self.inc, 2, 3, self.attempt, 12, 14],
++            "binding",
++        )
++        require(
++            f["inhibited"]
++            and f["exclusive"]
++            and f["settled"]
++            and f["disposed"]
++            and f["output_retired"]
++            and f["commands_retired"]
++            and f["evidence_retired"],
++            "incomplete retirement",
++        )
++        require(
++            f["last_effect"] is not None and f["last_effect"] < f["capture_disposal"] <= now,
++            "unbounded last effect",
++        )
++        require(
++            f["qualified_owner"] and (not f["lost_owner"] or f["owner"] == 2),
++            "missing qualified Watchdog",
++        )
++        queue.clear()
++        partial.clear()
++        self.state = self.step("retire")
++        self.period += 1
++        self.retry = True
++        self.last = self.result = self.processing_until = None
++        if f["lost_owner"]:
++            self.tx = self.rx = 0
+
+     def step(self, op="block", **kw):
+--- a/CamillaWatchdog/evidence/phase-1-w-protocol-2026-12-17/endpoint.py
++++ b/CamillaWatchdog/evidence/phase-1-w-protocol-2026-12-17/endpoint.py
+@@ -421,5 +421,7 @@
+                 self.cool_until = None
+             self.reset, self.attempt, self.hold, self.obs = reset, attempt, hold, obs
+-            self.retry = verb == 3 and reason in (2, 3)
++            # A post-retirement HOLD must not consume the next OBSERVE generation.
++            if verb != 1 or self.period == 1:
++                self.retry = verb == 3 and reason in (2, 3)
+             self.open = not held
+             self.observing = verb == 2 and not reason
+@@ -515,4 +517,26 @@
+         if self.pending and t >= self.pending[20] and event != "snapshot":
+             raise ValueError("unsettled")
++        if event == "rebind":
++            # Isolated no-trip cut only. Never infer retirement from a lost owner.
++            require(
++                not self.critical
++                and not self.pending
++                and not self.open
++                and self.head() == (0, 0, 0)
++                and self.period == 1,
++                "unsettled",
++            )
++            require(data["inhibited"] and data["retired"] and data["owner"] in (1, 2), "retirement")
++            if data["owner"] == 2:
++                require(not self.rx and data["pair_qualified"], "replacement")
++                self.frame = data["floor"]
++                self.hold, self.obs = data["revisions"]
++            else:
++                require(self.frame == data["floor"] and self.hold > 30, "frontier")
++            self.period += 1
++            self.guard = t + self.guard_ns
++            self.proof = self.last_source = None
++            self.retry = True
++            return dict(guard=self.guard, period=self.period, floor=self.frame)
+         if event == "command":
+             return self.request(t, **data)
+--- a/run.py
++++ b/run.py
+@@ -29,9 +29,21 @@
+
+ class Trial:
+-    def __init__(self, rate, case, variant, b=2, inc=1, normal=False, alter=None):
++    def __init__(self, rate, case, variant, b=2, inc=1, normal=False, alter=None, start=T, **labels):
+         self.rate = rate
+-        self.trial = dict(rate=rate, case=case, variant=variant, binding=[b, inc, 2, 3])
++        self.trial = dict(rate=rate, case=case, variant=variant, binding=[b, inc, 2, 3], **labels)
+         self.observer_attempt = INPUT["stream"]["attempt"]
+         self.d = DSP(rate, b, inc, normal)
++        self.launch()
++        self.now = start
++        self.index = 0
++        self.durations = []
++        setup = dict(rate=rate, binding=b, inc=inc, plan=self.d.plan)
++        if alter:
++            alter(setup)
++        self.setup = self.call("setup", start, setup=setup, guard=CFG["guard_ns"])
++        self.event("binding", self.setup, role="W")
++        self.base = None
++
++    def launch(self):
+         self.w = subprocess.Popen(
+             [sys.executable, "-B", PEER / "endpoint.py", str(self.d.reader)],
+@@ -40,13 +52,4 @@
+             pass_fds=(self.d.reader,),
+         )
+-        self.now = T
+-        self.index = 0
+-        self.durations = []
+-        setup = dict(rate=rate, binding=b, inc=inc, plan=self.d.plan)
+-        if alter:
+-            alter(setup)
+-        self.setup = self.call("setup", T, setup=setup, guard=CFG["guard_ns"])
+-        self.event("binding", self.setup, role="W")
+-        self.base = None
+
+     @property
+@@ -108,8 +111,9 @@
+
+     def close(self):
+-        if "denied" not in self.setup:
+-            self.local("snapshot", self.now)
+-        self.w.stdin.close()
+-        assert self.w.wait(timeout=5) == 0
++        if self.w.poll() is None:
++            if "denied" not in self.setup:
++                self.local("snapshot", self.now)
++            self.w.stdin.close()
++            assert self.w.wait(timeout=5) == 0
+         self.d.close()
+         if self.durations:
+@@ -165,7 +169,8 @@
+
+     def start(self):
+-        self.simple(1, T)
+-        self.simple(2, T + 3 * MS)
+-        self.base = T + 6 * MS
++        start = self.now
++        self.simple(1, start)
++        self.simple(2, start + 3 * MS)
++        self.base = start + 6 * MS
+
+     def window(self, count, trace=False, old=None):
+@@ -181,4 +186,12 @@
+             if trace:
+                 peak = max(peak, row["peak4"])
++                if row["markers"]:
++                    self.event(
++                        "old-samples",
++                        row["markers"],
++                        source=t,
++                        interval=[t, end],
++                        frames=[first + 256 * i, first + 256 * (i + 1)],
++                    )
+             response = self.packet(self.d.progress(t, row, 1), end, quiet=True)
+             if "denied" in response:
+@@ -547,4 +560,5 @@
+         sink.exercise(Trial, r, CFG)
+         sink.hidden(Trial, r, CFG["backend"])
++        sink.crashes(Trial, r)
+     raw.close()
+     rows.close()
+--- a/admission.py
++++ b/admission.py
+@@ -411,2 +411,214 @@
+                         forwarded=marker["out4"][0],
+                     )
++
++
++def crashes(Trial, rate):
++    for case in ("manager", "python"):
++        forks = [
++            (v, "full", "unbounded")
++            for v in ("gap", "inflight", "before", "at-auth", "at-dispatch", "accepted")
++        ]
++        forks += [("inflight", "unknown", "unsettled")]
++        forks += [
++            ("inflight", "prefix17", f)
++            for f in ("unbounded", "access", "equal", "stale", "no-inhibit", "complete")
++        ]
++        if case == "python":
++            forks.append(("inflight", "prefix17", "no-replacement"))
++        for variant, outcome, fixture in forks:
++            for control in (True, False):
++                labels = dict(
++                    outcome=outcome,
++                    fixture=fixture,
++                    control=control,
++                    attempt=8,
++                    retirement="cleared" if fixture == "complete" else "blocked",
++                    demand=12,
++                    destination=14,
++                    boot="b1",
++                    namespace="n1",
++                    incarnation=1,
++                    watchdog=1,
++                )
++                with Trial(rate, case, variant, 5, start=966000000, **labels) as x:
++                    crash(x, case, outcome, fixture, control)
++
++
++def crash(x, case, outcome, fixture, control):
++    t = 10**9
++    d = x.d
++    # Binding 5 has two power windows and instantaneous peaks. Earn the digital
++    # opening on real candidates before the writer opportunities.
++    x.start()
++    delay = d.plan["required"] + 512
++    d.step("fir", delay=delay)
++    x.window(1 + d.plan["required"] // 256)
++    opening = [[0, 37, 0.01]] if case == "manager" else []
++    _, row = x.decisive(dict(put=opening, pcm=True))
++    sink = Sink(x)
++    sink.offer(sink.stage(row, x.now), x.now, 256)
++    # A and C are scripts. No loss time, branch or verdict is supplied to D or W.
++    count = {"full": 256, "prefix17": 17, "unknown": None}[outcome]
++    cursor = 256 if case == "manager" else 0
++    returned = t + 10400000 if count else None
++    x.event(
++        "writer",
++        dict(
++            progress=t + 8 * MS,
++            authorization=t + 10 * MS,
++            dispatch=t + 10100000,
++            acceptance=t + 10300000 if count else None,
++            returned=returned,
++            acquisition_ends=[t + 25 * MS] * 2,
++            grant_end=t + 25 * MS,
++            restriction_end=t + 25 * MS,
++            execution_end=t + 11 * MS,
++            stall_end=t + 18 * MS,
++            aggregate=[256, 512],
++            marker=[256, 273],
++            item=["X", 13],
++            source=[cursor, cursor + 256],
++            debit=[256, 256 + count] if count else None,
++            source_debit=[cursor, cursor + count] if count else None,
++            cancelled=[256 + count, 512] if count == 17 else None,
++            cancelled_source=[cursor + count, cursor + 256] if count == 17 else None,
++            possible=[256, 256 + (count or 256)],
++            quarantine=[256, 512] if not count else None,
++            audible=None,
++            retry=0,
++        ),
++        role="writer",
++        kind="scripted",
++        source=t + 10 * MS,
++        interval=[t + 10 * MS, returned or t + 11 * MS],
++        end=t + 25 * MS,
++    )
++    watch_lost = case == "python" and not control
++    notice = t + (10500000 if not control else 11 * MS)
++    if not control or not count:
++        sink.stop()
++        if watch_lost:
++            x.w.stdin.close()
++            assert x.w.wait(timeout=5) == 0
++            d.disconnect()
++        else:
++            x.simple(1, notice)
++        x.now = max(x.now, notice)
++        x.event(
++            "fence",
++            dict(peer_exited=x.w.poll() is not None, held=not d.open, frozen=sink.frozen),
++            source=notice,
++            interval=[notice, max(notice, x.now)],
++        )
++    # Inject a possible capture separately. Do not equate any device cursors.
++    q = [[4, i, (i + 1) / 65536] for i in range(17)]
++    at = t + 16 * MS
++    if control and count:
++        r = d.block(at, put=q, pcm=True)
++        sink.offer(sink.stage(r, at), at, 256)
++        x.now = at
++        sink.summary()
++        return
++    if count is None:
++        x.now = max(x.now, t + 11 * MS)
++        x.event("quarantine", [256, 512], source=t + 11 * MS, interval=[t + 11 * MS] * 2)
++        sink.summary()
++        return
++    # Fresh branches start from the same worst-case disposal workload.
++    # Eight samples reached the FIR, five are queued and four in partial capture.
++    queue, partial = q[8:13], q[13:]
++    held = d.block(at, put=q[:8], held=True, trace=True)
++    if not watch_lost:
++        x.packet(d.progress(at, held, 2), at + 500000, "held")
++    x.event(
++        "input",
++        dict(block=held, queued=queue, partial=partial, delay=delay),
++        frames=[d.end - 256, d.end],
++        source=at,
++        interval=[at, at + 500000],
++    )
++    now = t + 20 * MS
++    facts = dict(
++        old=[1, 2, 3, 8, 12, 14],
++        inhibited=fixture != "no-inhibit",
++        exclusive=fixture != "access",
++        settled=True,
++        disposed=True,
++        output_retired=True,
++        commands_retired=True,
++        evidence_retired=True,
++        last_effect=t + 17 * MS,
++        capture_disposal=t + 19 * MS,
++        lost_owner=watch_lost,
++        owner=2 if watch_lost else 1,
++        qualified_owner=fixture != "no-replacement",
++    )
++    if fixture == "unbounded":
++        facts["last_effect"] = None
++    if fixture == "equal":
++        facts["last_effect"] = facts["capture_disposal"]
++    if fixture == "stale":
++        facts["old"][-1] = 13
++    x.event("external", facts, role="fixture", kind="scripted", source=now, interval=[now, now])
++    x.now = now
++    old = d.last
++    try:
++        d.retire(facts, now, queue, partial)
++    except ValueError as exc:
++        x.event("refused", str(exc), source=now, open=d.open, peer=x.w.poll() is None)
++        sink.summary()
++        return
++    d.step("fir", delay=delay)
++    x.trial["binding"] = [5, 1, 3, 4]
++    x.trial["destination"] = 15
++    x.trial["demand"] = None
++    x.event(
++        "rebuilt", dict(state=d.state, queue=queue, partial=partial, held=not d.open), source=now
++    )
++    try:
++        d.receive(old, now)
++    except ValueError as exc:
++        x.event("old-command", str(exc), source=now)
++    if watch_lost:
++        x.trial["watchdog"] = 2
++        x.launch()
++        setup = dict(rate=x.rate, binding=d.binding, inc=d.inc, plan=d.plan)
++        x.setup = x.call("setup", now, setup=setup, guard=3000 * MS)
++        x.event("replacement", x.setup, role="W", source=now)
++    x.local(
++        "rebind",
++        now,
++        owner=facts["owner"],
++        pair_qualified=facts["qualified_owner"],
++        inhibited=facts["inhibited"],
++        retired=True,
++        floor=d.end,
++        revisions=[d.hold, d.obs],
++    )
++    x.simple(1, now)
++    guard = now + 3000 * MS
++    x.local("proof", guard - 1)
++    x.command(2, guard - 1)
++    x.local("proof", guard)
++    x.simple(2, guard + MS)
++    x.base = guard + 4 * MS
++    x.window(1 + d.plan["required"] // 256, True, queue + partial)
++    _, row = x.decisive(dict(put=[[0, 37, 0.01]], pcm=True))
++    new = Sink(x)
++    new.end = new.paid = new.consumed = 16384
++    new.offer(new.stage(row, x.now), x.now, 256)
++    # Synthetic Release, new Play and grant are independent of digital opening.
++    x.trial["demand"] = 13
++    at = x.now + 6 * MS
++    x.event(
++        "play",
++        dict(release=x.now + MS, new_play=x.now + 2 * MS, grant=x.now + 3 * MS, item=["Y", 1]),
++        role="fixture",
++        kind="scripted",
++        source=at,
++        interval=[at, at],
++    )
++    music = d.block(at, put=[[0, 37, 0.02]], pcm=True)
++    new.offer(new.stage(music, at), at, 256)
++    x.now = at
++    new.summary()
+--- a/expected.json
++++ b/expected.json
+@@ -1,3 +1,6 @@
+ {
++  "loss_ns":{"gap":1010050000,"inflight":1010200000,"before":1009950000,"at-auth":1010000000,"at-dispatch":1010100000,"accepted":1010350000},
++  "refusal":{"unbounded":"unbounded last effect","equal":"unbounded last effect","access":"incomplete retirement","stale":"binding","no-inhibit":"incomplete retirement","no-replacement":"missing qualified Watchdog"},
++  "marker_first":{"queued":1536,"partial":1656,"retained":{"44100":89856,"48000":97536}},
+   "44100":{"u":3188675736,"parity_u":3014526077,"start":88576,"excursion":96461,"ceiling":1808},
+   "48000":{"u":3011333333,"parity_u":3011333333,"start":96256,"excursion":96479,"ceiling":1968},
+--- a/score.py
++++ b/score.py
+@@ -23,5 +23,8 @@
+
+ def key(r):
+-    return r["rate"], r["case"], r["variant"]
++    variant = r["variant"]
++    if "fixture" in r:
++        variant = (variant, r["outcome"], r["fixture"], r["control"])
++    return r["rate"], r["case"], variant
+
+
+@@ -355,8 +358,15 @@
+         old = one("marker", v, "first-block")["lane4"]
+         if v == "retained":
++            reopened = records("marker",v,"assessment")[-1]
++            assert reopened["frames"][0]==expected["marker_first"]["retained"][str(rate)]
++            assert reopened["disposition"]["markers"]==[[i,i+1] for i in range(17)]
+             assert all(abs(x - 128 * i) <= 1 for i, x in enumerate(old, 1))
+         else:
+             assert not any(old)
+         if v in ("partial", "queued"):
++            (dirty,) = records("marker",v,"old-samples")
++            first = expected["marker_first"][v]
++            start = 1 if v=="queued" else 9
++            assert dirty["disposition"]==[[first-dirty["frames"][0]+i-start,i] for i in range(start,18)]
+             assert one("marker", v, "qualification-marker") == 17 / 65536
+         if v == "cleared":
+@@ -401,4 +411,205 @@
+
+
+-for rate in (44100, 48000):
+-    check(rate)
++
++def compare(rate):
++    # Private loss is a scoring input only. These are hypothetical writer histories.
++    losses = expected["loss_ns"]
++    reasons = expected["refusal"]
++    cases = {k for k in events if k[0] == rate and k[1] in ("manager", "python")}
++    for case in ("manager", "python"):
++        forks = {(variant, "full", "unbounded") for variant in losses}
++        forks.add(("inflight", "unknown", "unsettled"))
++        forks.update(
++            ("inflight", "prefix17", f)
++            for f in [*reasons, "complete"]
++            if case == "python" or f != "no-replacement"
++        )
++        assert {k[2] for k in cases if k[1] == case} == {
++            (*f, c) for f in forks for c in (True, False)
++        }
++    for k in sorted(cases):
++        _, case, (variant, outcome, fixture, control) = k
++        history = events[k]
++
++        def rows(name):
++            return [r for r in history if r["event"] == name]
++
++        def one(name):
++            (r,) = rows(name)
++            return r["disposition"]
++
++        writer = one("writer")
++        assert writer == next(
++            r["disposition"]
++            for r in events[rate, case, (variant, outcome, fixture, not control)]
++            if r["event"] == "writer"
++        )
++        lost = None if control else losses[variant]
++        counted = {"full": 256, "prefix17": 17, "unknown": None}[outcome]
++        assert writer["aggregate"] == [256, 512] and writer["marker"] == [256, 273]
++        assert writer["source"] == ([0, 256] if case == "python" else [256, 512])
++        assert writer["progress"] == 1008000000 and writer["authorization"] == 1010000000
++        assert writer["dispatch"] == 1010100000
++        assert writer["debit"] == ([256, 256 + counted] if counted else None)
++        assert writer["retry"] == 0 and writer["audible"] is None
++        if counted:
++            assert writer["acceptance"] == 1010300000
++            assert writer["returned"] == 1010400000 < writer["execution_end"] < writer["stall_end"]
++        else:
++            assert writer["acceptance"] is None and writer["returned"] is None
++            assert one("quarantine") == [256, 512]
++        if counted == 17:
++            assert writer["cancelled"] == [273, 512]
++            assert writer["source_debit"] == ([0, 17] if case == "python" else [256, 273])
++        offers = [r["disposition"] for r in rows("offer")]
++        assert offers[0]["accepted"] == [8192, 8448]
++        assert offers[0]["dsp_first"] == 768 and offers[0]["epoch"][3:7] == [2, 3, 4, 8]
++        assert bool(any(pcm[k][0])) == (case == "manager")
++        assert all(r["disposition"]["reason"] == 0 for r in rows("result"))
++        if control and counted:
++            assert len(offers) == 2 and offers[1]["accepted"] == [8448, 8704]
++            assert offers[1]["dsp_first"] == 1024
++            data = pcm[k][1]
++            for i in range(17):
++                at = 72 * i + 12
++                assert (
++                    abs(int.from_bytes(data[at : at + 3], "little", signed=True) - 128 * (i + 1))
++                    <= 1
++                )
++            assert one("boundary")["frozen"] is None
++            assert not rows("fence") and not rows("refused")
++            verdict = "useful"
++        else:
++            assert one("fence") == dict(
++                frozen=8448, held=True, peer_exited=case == "python" and not control
++            )
++            if fixture == "complete":
++                assert len(offers) == 3 and not rows("refused")
++                proof = one("external")
++                assert proof["old"] == [1, 2, 3, 8, 12, 14]
++                assert (
++                    proof["last_effect"]
++                    < proof["capture_disposal"]
++                    <= rows("rebuilt")[0]["source_ns"]
++                )
++                assert all(
++                    proof[k]
++                    for k in (
++                        "inhibited",
++                        "exclusive",
++                        "settled",
++                        "disposed",
++                        "output_retired",
++                        "commands_retired",
++                        "evidence_retired",
++                        "qualified_owner",
++                    )
++                )
++                assert [r["destination"] for r in rows("offer")] == [14, 15, 15]
++                assert [r["demand"] for r in rows("offer")] == [12, None, 13]
++                assert history[-1]["watchdog"] == (2 if case == "python" else 1)
++                prior = one("input")
++                assert len(prior["queued"]) == 5 and len(prior["partial"]) == 4
++                assert prior["block"]["output"] == "Silence" and not prior["block"]["output_mask"]
++                assert all(
++                    math.isclose(v, (i + 1) / 65536)
++                    for i, v in enumerate(prior["block"]["in4"][:8])
++                )
++                clean = one("rebuilt")
++                assert clean["held"] and not clean["queue"] and not clean["partial"]
++                powers = prior["block"]["power"]
++                assert min(powers["sub_a"]) > 0 and powers["sub_b"][0] > 0
++                assert clean["state"]["power"] == powers
++                assert (
++                    clean["state"]["state"]["credit"] == 0 and not clean["state"]["state"]["ready"]
++                )
++                assert clean["state"]["state"]["context"] == "PreRelease"
++                assert one("old-command") == "binding/time"
++                assert bool(rows("replacement")) == (case == "python")
++                assert one("rebind") == dict(guard=4020000000, period=2, floor=1280)
++                assert [r["disposition"] for r in rows("proof")] == [False, True]
++                assert [r["disposition"] for r in rows("request")][-4:] == [1, None, 2, 3]
++                assert [r["disposition"] for r in rows("window")][-2:] == [
++                    dict(credit=0, end=1536),
++                    dict(credit=512, end=2048),
++                ]
++                assert not rows("old-samples") and one("qualification-marker") == 0
++                assert one("snapshot")["open"] and one("snapshot")["attempt"] == 9
++                assert [a["epoch"][3:7] for a in offers[1:]] == [[3, 4, 4, 9]] * 2
++                assert [a["dsp_first"] for a in offers[1:]] == [2048, 2304]
++                assert [a["accepted"] for a in offers[1:]] == [[16384, 16640], [16640, 16896]]
++                for i, sample in enumerate([0.01, 0.02], 1):
++                    block = bytearray(256 * 72)
++                    block[37 * 72 : 37 * 72 + 3] = int(sample * 2**23).to_bytes(3, "little")
++                    assert pcm[k][i] == block
++                play = one("play")
++                assert (
++                    rows("offer")[1]["observed_ns"][1]
++                    < play["release"]
++                    < play["new_play"]
++                    < play["grant"]
++                    < rows("offer")[2]["source_ns"]
++                )
++                verdict = "clean"
++            else:
++                assert len(offers) == 1 and not rows("rebuilt") and not rows("play")
++                assert one("boundary")["frozen"] == 8448
++                if counted:
++                    assert one("refused") == reasons[fixture]
++                    assert rows("refused")[0]["open"] is False
++                if case == "python" and not control:
++                    assert not rows("replacement") and not rows("snapshot")
++                    assert len(rows("result")) == 3
++                verdict = "quarantine" if not counted else "refused"
++        first = history[0]
++        record = {
++            a: first[a]
++            for a in (
++                "case",
++                "variant",
++                "rate",
++                "attempt",
++                "control",
++                "outcome",
++                "retirement",
++                "fixture",
++                "incarnation",
++                "binding",
++                "demand",
++                "destination",
++                "boot",
++                "namespace",
++            )
++        }
++        record.update(
++            role="D",
++            source_ns=rows("writer")[0]["source_ns"],
++            observed_ns=rows("writer")[0]["observed_ns"],
++            scripted=writer,
++            external=rows("external")[0]["disposition"] if rows("external") else None,
++            private_loss_ns=lost,
++            observed=offers,
++            disposition=verdict,
++            refusal=one("refused") if rows("refused") else None,
++            order_only=None
++            if control
++            else (
++                "preloss-dispatch"
++                if writer["authorization"] < lost and writer["dispatch"] < lost
++                else "forbidden"
++            ),
++            notice_ns=rows("fence")[0]["source_ns"] if not control else None,
++            affected=[r["frames"] for r in rows("input")],
++            sink_observed_ns=[r["observed_ns"] for r in rows("offer")],
++            sink_ends_ns=[r["original_end_ns"] for r in rows("offer")],
++            successor_w=history[-1]["watchdog"] if verdict == "clean" else None,
++            successor=history[-1]["binding"] if verdict == "clean" else None,
++            control_interrupted=control and counted is not None and verdict != "useful",
++        )
++        print(json.dumps(record, separators=(",", ":")), file=matrix)
++
++
++with (root / "comparison.ndjson").open("w") as matrix:
++    for rate in (44100, 48000):
++        check(rate)
++        compare(rate)
+--- /dev/null
++++ b/compare.sh
+@@ -0,0 +1,25 @@
++set -euo pipefail
++export CARGO_NET_OFFLINE=true CARGO_PROFILE_DEV_DEBUG=0 PYTHONDONTWRITEBYTECODE=1
++unset PYTHONOPTIMIZE
++p=$PWD/openspec/changes/rebuild-protection-integration/phase-1-b
++base=$1
++out=$2
++mkdir "$out"
++cp -R "$base"/{dsp,CamillaWatchdog} "$out"
++cp -R src/. "$out/dsp/src/"
++cp -R camilladsp-schema/src/. "$out/dsp/camilladsp-schema/src/"
++cp "$p"/{admission,dsp,run,score,faults}.py "$p"/{inputs,expected}.json "$out/"
++cd "$out"
++export CARGO_TARGET_DIR="$out/target"
++# The export already includes the historical probe. Apply only the scratch detector hooks.
++sed -e '/^@@ -2000/,/^--- a\/src\/protection\/incident.rs/{ /^--- a\/src\/protection\/incident.rs/!d; }' \
++    -e '/^--- a\/src\/protection\/probe.rs/,$d' "$p/engine.patch" | (cd dsp && patch -F0 -p1)
++printf 'mod capture;\npub mod probe;\n' >> dsp/src/protection.rs
++patch -F0 -p1 < "$p/retirement.patch"
++(cd dsp && cargo build --frozen --bin probe)
++python3 -B run.py
++python3 -B faults.py > capture/faults.ndjson
++python3 -B score.py > capture/scores.ndjson
++sha256sum target/debug/probe > capture/binary.sha256
++for f in 44100.page 48000.page faults.ndjson; do cmp "$base/capture/$f" "capture/$f"; done
++wc -l capture/{events,scores,comparison}.ndjson
+--- /dev/null
++++ b/callers.sh
+@@ -0,0 +1,124 @@
++set -eu
++d=openspec/changes/rebuild-protection-integration
++root=$PWD
++out=$1
++export CARGO_PROFILE_DEV_DEBUG=0 CARGO_TARGET_DIR="$out/call-target" PYTHONDONTWRITEBYTECODE=1
++mkdir -p "$out/call/pair"
++sed -n '183,219p' "$d/graph-validation.md" | sed "s@^a=../@a=$PWD/../@" | (out="$out/call/pair" bash)
++cd "$out/call"
++python3 - <<'PY'
++import json,pathlib,yaml
++root=pathlib.Path("pair")
++for rate in (44100,48000):
++    m=json.loads((root/f'prepared-{rate}.yml').read_text())
++    for name in ('ordinary','signal','missing','coverage','bypass','duplicate','nonfinal','width','capacity','identity','disabled','null'):
++        g=json.loads(json.dumps(m))
++        if name=='ordinary':
++            del g['protection']
++            g['pipeline'].pop()
++        if name=='signal':g['protection']['mode']='SignalOnly'
++        if name=='missing':del g['protection']['mode']
++        if name=='null':g['protection']['mode']=None
++        if name=='coverage':g['protection']['parameters']['policies']['hf_peak']['targets']=['tw_l']
++        if name=='bypass':g['pipeline'][-1]['bypassed']=True
++        if name=='duplicate':g['pipeline'].append(g['pipeline'][-1])
++        if name=='nonfinal':g['pipeline'].append(g['pipeline'][-2])
++        if name=='disabled':g['protection']['enabled']=False
++        if name=='width':g['protection']['channels']=23
++        if name=='capacity':g['devices']['chunksize']=65536
++        if name=='identity':g['devices']['playback']=dict(type='Stdout',format='S24_3_LE',channels=24)
++        (root/f"{name}-{rate}.yml").write_text(json.dumps(g,sort_keys=True))
++PY
++for version in before current; do
++  mkdir "$version"
++  git -C "$root" archive b097f1c | tar xf - -C "$version"
++  cp "$root/Cargo.lock" "$version/"
++  if [ "$version" = current ]; then cp -a "$root/src/." "$version/src/"; fi
++  cd "$version"
++  python3 - <<'PY'
++from pathlib import Path
++import yaml,json
++req=yaml.safe_load(Path('testdata/protection-parity.yml').read_text())['processors']['protection']['parameters']
++for k in ['activity','routing_sha256']:del req[k]
++Path('src/required.json').write_text(json.dumps(req,sort_keys=True))
++p=Path("src/engine_process_signals.rs")
++s=p.read_text().replace('fn monitor_signals(', 'pub(crate) fn monitor_signals(')
++s=s.replace('let mut signals = SignalsInfo::<SignalOnly>::new(&sigs).unwrap();','let mut signals = std::iter::once(SIGHUP);')
++s=s.replace('signals.forever(),','signals.into_iter(),').replace('&logger,\n        None,','&logger,\n        Some(crate::config::graph::Requirements { calibration: crate::protection::CalibrationId(1), targets: &serde_json::from_str(include_str!("required.json")).unwrap() }),')
++p.write_text(s)
++p=Path("src/engine.rs")
++s=p.read_text().replace('configname.as_deref(), &tx_command, None)', 'configname.as_deref(), &tx_command, Some(config::graph::Requirements { calibration: crate::protection::CalibrationId(1), targets: &serde_json::from_str(include_str!("required.json")).unwrap() }))')
++s=s.replace('    let active_config_path = Arc::new(Mutex::new(configname));',r'''
++    let capture = |caller: &str| {
++        let config = match rx_command.try_recv() {
++            Ok(ControllerMessage::ConfigChanged(cfg, cache)) => {
++                let mut taps = serde_json::json!({});
++                for name in ["mid_hp", "mid_lp", "sub_lp", "tweeter_hp"] {
++                    if let Some(t) = cache.get(name) {
++                        let bytes = t.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<_>>();
++                        std::fs::write(format!("{caller}.{name}"), bytes).unwrap();
++                        taps[name] = serde_json::json!(t.len());
++                    }
++                }
++                std::fs::write(format!("{caller}.json"),serde_json::to_vec(&cfg).unwrap()).unwrap();
++                serde_json::json!({"rate":cfg.devices.samplerate(),"size":cache.len(),"taps":taps})
++            },
++            Err(crossbeam_channel::TryRecvError::Empty) => serde_json::Value::Null,
++            _ => panic!("unexpected command")
++        };
++        assert!(rx_command.is_empty());
++        println!("{}",serde_json::json!({"caller":caller,"observed":config}));
++    };
++    capture("startup");
++    let active = Arc::new(Mutex::new(Some(std::env::var("RELOAD").unwrap())));
++    crate::engine_process_signals::monitor_signals(active,tx_command.clone(),logger.clone());
++    capture("SIGHUP");
++    return EXIT_OK;
++    let active_config_path = Arc::new(Mutex::new(configname));''')
++assert 'capture("SIGHUP");' in s
++p.write_text(s)
++PY
++  cargo build --frozen --bin camilladsp > build.log 2>&1
++  cp "$CARGO_TARGET_DIR/debug/camilladsp" .
++  cd ..
++done
++python3 - "$root" > caller.ndjson <<'PY'
++import json,pathlib,subprocess,sys,os,hashlib
++root=pathlib.Path(sys.argv[1])
++a=root.parent/'CarmillaBackend/.n100/p0-recovery-20261213/installed/etc/camilladsp'
++def run(ver,rate,start,hup,options=()):
++    path=lambda name: str((pathlib.Path('pair')/f'{name}-{rate}.yml').resolve())
++    p=subprocess.run(['./camilladsp',*options,path(start)],cwd=ver,env=dict(os.environ,RELOAD=path(hup)),capture_output=True,timeout=10)
++    r=dict(rate=rate,role='D',case='files',variant=ver,attempt=8,start=start,hup=hup,options=options,status=p.returncode,rows=[])
++    if p.returncode==0:
++        for msg in map(json.loads,p.stdout.splitlines()):
++            c=msg['caller']
++            if msg['observed']:
++                data=(pathlib.Path(ver)/(c+'.json')).read_bytes()
++                msg["sorted_config_sha256"]=hashlib.sha256(json.dumps(json.loads(data),sort_keys=True,separators=(",",":")).encode()).hexdigest()
++                conf=json.loads(data)
++                expected=json.loads(pathlib.Path(path(start if c=='startup' else hup)).read_bytes())
++                if not options:assert conf['pipeline']==expected['pipeline']
++                if rate==44100:
++                    assert msg['observed']['size']==4
++                    for n in ('mid_hp','mid_lp','sub_lp','tweeter_hp'):
++                        taps=(pathlib.Path(ver)/(c+'.'+n)).read_bytes()
++                        assert taps==(a/'coeffs/44100'/(n+'.raw')).read_bytes()
++                else: assert not msg['observed']['size']
++            r['rows'].append(msg)
++    elif p.returncode!=101: raise ValueError([p.returncode,p.stderr[-500:]])
++    print(json.dumps(r,separators=(',',':')),flush=True)
++    return r
++for rate in (44100,48000):
++    assert all(m['observed'] for m in run('before',rate,'ordinary','ordinary')['rows'])
++    assert run('before',rate,'ordinary','prepared')['rows'][1]['observed'] is None
++    assert run('before',rate,'prepared','prepared')['status']==101
++    startup,reload=run('current',rate,'prepared','prepared')['rows']
++    assert startup['sorted_config_sha256']==reload['sorted_config_sha256'] and startup['observed']['rate']==rate
++    for name in ('ordinary','signal','missing','coverage','bypass','duplicate','nonfinal','width','capacity','identity','disabled','null'):
++        assert run('current',rate,name,name)['status']==101
++        r=run('current',rate,'prepared',name)
++        assert r['rows'][0]==startup and r['rows'][1]['observed'] is None
++assert all(m["observed"]["rate"]==44100 for m in run('current',48000,'prepared','prepared',('-r','44100'))['rows'])
++PY
++wc -l caller.ndjson
