@@ -55,15 +55,29 @@
          pb_handle,
 --- a/src/processing.rs
 +++ b/src/processing.rs
-@@ -222,2 +222,8 @@
+@@ -222,2 +222,11 @@
      }
 +    // Controlled failure after forwarding EOS, before pipeline destruction.
 +    if std::env::var_os("PARK_PROCESSING").is_some() {
++        if std::env::var_os("DETACH_PROCESSING").is_none() {
++            println!(r#"{{"parked":"processing"}}"#);
++        }
 +        loop {
 +            thread::park();
 +        }
 +    }
      processing_params.set_processing_load(0.0);
+@@ -254,2 +263,10 @@
+         .thread_name(|i| format!("process-wrk-{i}"))
++        // Force one outstanding Rayon worker after processing has joined.
++        .exit_handler(|idx| {
++            if idx == 0 && std::env::var_os("PARK_POOL").is_some() {
++                loop {
++                    thread::park();
++                }
++            }
++        })
+         .start_handler(move |idx| {
 --- a/src/config/graph.rs
 +++ b/src/config/graph.rs
 @@ -58,3 +58,3 @@

@@ -731,25 +731,28 @@ cargo test --lib managed_config_commands_edit_only_the_acknowledged_graph
 
 ### Central return
 
-**B · Keep Stop and reopen as the preferred isolated-write candidate.** On protected v5
-`88992a5` at 44,100 and 48,000 Hz, a private DSP disposed of a backpressured pipeline under
-assumed continuous inhibition with teardown authority alone. v5 Stop could return with processing
-and two filter workers alive. Keeping the processing handle, joining it and checking pool exit
-closed this gap in the cooperating fixture. A stall required process replacement. After death,
-the observer proved private destruction by reaping its child. No DSP completion was inferred.
-Separate Controller approval preceded held construction. Both rates preserved heat and restrictions,
-earned fresh credit from zero and produced clean first blocks. Manager loss requires a fresh DSP
-and complete graph reconstruction. Independent inhibition and external disposal remain unproved.
-Keep WP1 and DSP 2.6 blocked. No live integration, protocol freeze or deployment approval.
+**B · Keep Stop and reopen as the preferred isolated-write candidate.** At 44,100 and 48,000 Hz
+the private v5 comparison closed capture ingress and disposed of the old pipeline with teardown
+authority alone. Unmodified join behavior left processing and both Rayon workers alive under
+injected suspension. Even after adding the processing join, one parked Rayon worker survived
+`Inactive`. Both stalls withheld completion and required replacement. The probe also retired
+samples retained in two shared diagnostic rings. After DSP death the observer verified reap
+without inventing a receipt. A newer assessment blocked restoration of a stale checkpoint.
+With matching history and separate Controller approval, held reconstruction preserved heat,
+incidents and vetoes. Eligible trials qualified from zero and produced clean first blocks.
+Manager loss requires a fresh DSP and full reconstruction. Continuous inhibition, last possible
+Loopback effect, external disposal and history coverage through an arbitrary crash remain
+unproved. Keep WP1 and DSP 2.6 blocked. No live integration or protocol freeze.
 
 ### Corrected input and decisions
 
 This supersedes the [earlier mapping and cleanup order](#signal-history-and-owner-loss) for this
-comparison. Keep the historical rows and their failures. DSP HEAD and the initial clean tree
-matched `88992a5f2bcef484f26a6a4908acf7aedb61193a`. Backend stayed at `09d721b`. Watchdog advanced
-from the earlier `8a69403` to `4fd1bfa` with working edits. The [input hashes](phase-1-b/disposal.sha256)
-pin both read-only Backend files and the probe. The [return](phase-1-b/disposal.json) identifies
-the central working documents used here.
+comparison. Review started at clean `abcc98e`, with no production drift from the export pin
+`88992a5f2bcef484f26a6a4908acf7aedb61193a`. Backend stayed at `09d721b`. Watchdog advanced from
+`4fd1bfa` to `d3a713f` with working edits. The retirement and lifetime decisions still apply.
+The first-heartbeat exception supplies no authority across a rebind. The
+[input hashes](phase-1-b/disposal.sha256) pin both read-only Backend files and the probe.
+The [return](phase-1-b/disposal.json) identifies the central working documents used here.
 
 The [driver](phase-1-b/disposal.py) joins the observed final offer, dispatch, result, inspection,
 owner registration, exit and retirement events to observations on `case`, `variant`, `rate_hz`,
@@ -770,8 +773,9 @@ private loss, scripted acceptance, return and mock fault remain at +10, +10.1, +
 +10.4 and +10.5 ms on the known-return loss branches. The mock fault gives no physical shutdown time.
 
 At **each rate** the 16 Backend rows give six useful healthy controls, four blocked losses
-(two prefix17, two full), four quarantines and two conditionally clean prefix17 losses. All
-withdrawals in the probe fence signal before old input assessment and without waiting for cleanup.
+(two prefix17, two full), four quarantines and two conditionally clean prefix17 losses.
+The driver selects withdrawal from the trace branch. The probe holds the disputed candidate
+before assessment without waiting for cleanup. It does not detect the original loss.
 Backend's injected +15 ms reconstruction cannot supply disposal timing. Even `cleared` lacks
 independent bounds. Its successful DSP trial uses the following **separate scripted comparison**.
 The common origin is 1,000,000,000 ns on b1/n1. No cross-fixture timing margin follows.
@@ -793,6 +797,15 @@ command retirement, lost protection, wrong identities and missing or crossed aut
 The driver models Controller and Watchdog decisions. Identity digests correlate records within
 a trial. They confer no native authority.
 
+**Two clocks.** Every interval in `injected_comparison`, including `private_ns`, belongs to
+that policy example. Separately, the parent brackets actual operations with the Linux host
+monotonic clock. The early flush completes before the late input request. The capture worker
+drops its callback receiver, acknowledges closure and rejects another send. The parent receives
+this confirmation strictly before requesting Stop or killing the child. Pending work can still
+run inside the old graph during Stop. The sink discards it. No construction approval precedes
+verified private disposal. This bounds input through the fixture's sole callback. It cannot
+bound an external writer, another handle or a device effect.
+
 ### What the private DSP exercised
 
 The [patch](phase-1-b/disposal.patch) injects memory devices into the v5 supervisor. The
@@ -809,27 +822,45 @@ resampler. No device opens, installed guard, live PCM writer, kernel buffer or h
   In the first full Python control a direct FFT path gave 3 instead of 4 for S32 value 1,024 at
   frame 24. Separating delayed copies from the direct path keeps the exact byte oracle.
 - Four acknowledged stress copies fill the waiting playback handoff, one playback queue slot,
-  processing and one capture slot. They represent possible private stores of one offer. The
-  driver never issues four writes. Closing the handoff discards pending chunks through EOS.
-  Stop drops assembly, conversion scratch and 18,432 pending bytes including a nonzero diagnostic.
-  Reopening allocates fresh per-run state. v5's zeroed recycling stash remains process-wide.
-  Every new candidate was checked on all 24 lanes before masking through the decisive block.
+  processing and one capture slot. They represent possible stores of one offer. The memory
+  sink counted four discards through EOS on each cooperating Stop. The probe drops the partial
+  assembly, conversion scratch and 18,432 pending bytes including a nonzero diagnostic.
+  The pending buffer models an unsubmitted block. No kernel cancellation follows.
+- Review found that the first fixture created a new `StatusStructs` on every start. Reusing the
+  same bundle exposed capture samples and a playback marker still readable in v5's spectrum
+  rings after Stop. The probe clears both rings after worker exit and verifies empty rings
+  before reopen. These copies feed diagnostics. No path back into playback was demonstrated.
+  The recycling stash stays process-wide. The probe checks every fresh observation and opening
+  candidate on all 24 lanes before masking.
 - The observer saw capture, processing, playback and two Rayon workers. After EOS, parking
   processing before dropping the graph let the detached control return with all three processing
-  workers alive and the config receiver still reachable. The joined variant timed out without
-  a report. On cooperative Stop all three handles joined, the pool disappeared from the private
-  process and old capture, config and callback sends failed. Stale OBSERVE, OPEN, foreign owner
-  and duplicate construction also failed. The one-second host timeout bounds the observer wait.
-  A production join alone cannot bound shutdown.
-- The DSP publishes its last completed snapshot into a parent-retained memfd. The parent seals
-  it before further fault injection. No later assessment occurs on a restoring branch. The live
-  report reaches the parent before any planned exit. SIGKILL before the report and the parked
-  timeout each required independent wait status and task disappearance. Missing or foreign proof
-  and a fabricated report failed. A stale boundary failed the actual restore check. This covers
-  a complete checkpoint of private process state. Atomic live publication, the final boundary
-  through a racing assessment and external device exclusion still need independent proof.
+  workers alive and the config receiver still reachable. In `stall` the processing join
+  never returned. In `pool-stall` all three primary joins returned and v5 published
+  `Inactive`, but `process-wrk-0` remained in its exit handler. Both timed out without a
+  disposal receipt. The one-second host budget covers Stop, worker census and receipt. Killing
+  and reaping the child takes additional time. No production shutdown bound follows.
+- On cooperation the parent checks the dedicated child's Linux task list after the three joins.
+  Only the supervisor may remain. The DSP rechecks before completing cleanup. Old capture,
+  config and callback sends failed. Stale OBSERVE, OPEN, foreign owner and duplicate
+  construction also failed. This checks the memory endpoints and private commands only.
+  A deployed DSP also has unrelated long-lived threads and needs session-specific tracking.
+- In `abcc98e` the saved boundary preceded a final `interrupt()`. The live receipt advanced
+  from sequence 352 to 353 at 44.1 kHz and 382 to 383 at 48 kHz. Equal heat hid the difference.
+  The probe now saves the veto before interruption, then publishes the post-interruption
+  snapshot to a parent-retained memfd. The parent seals it, checks the serialized loads and
+  incident against the DSP report and rechecks the digest after disposal. The report at
+  callback closure and any cooperative receipt must match the checkpoint boundary and history.
+- Both stalled runs and SIGKILL before acknowledgement require observed wait status and task
+  disappearance. A live receipt is retained before planned exit. Missing or foreign proof and
+  fabricated reports failed. In `stale-death` a new completed assessment recorded a trip
+  after sealing. The parent saw it at callback closure and blocked reconstruction even after
+  reap. A stale boundary also failed the actual restore call. The same DSP supplies the
+  reports and snapshot. Neither a seal nor a reap establishes whether an unreported assessment
+  intervened. Live atomic publication and independent coverage still need proof.
 - Same-process installation and fresh-process restoration kept all four nonzero absolute power
-  bit patterns, reset generation and recorded members. No cooling was taken for a gap. Peak,
+  bit patterns, reset generation and recorded members. The first held zero baseline matched
+  exponential decay over exactly 256 frames for both loads, with 2 ms pre-release short and
+  10 ms long time constants. No cooling was taken for the process gap. Peak,
   short and long trips survived live turnover and death. The supervisor retains unresolved
   vetoes separately from the detector's restarted observation window. These trials and the
   independent Watchdog veto stayed held. No RESET was issued.
@@ -845,12 +876,12 @@ resampler. No device opens, installed guard, live PCM writer, kernel buffer or h
 
 | Isolated full exposure, unpaced debug host | 44,100 Hz | 48,000 Hz |
 |---|---:|---:|
-| Teardown request through retirement checks | 0.987 ms | 2.679 ms |
-| Construction request through held start | 2.966 ms | 3.859 ms |
-| Construction through first fresh signal | 306.493 ms | 330.436 ms |
+| Stop request through private checks | 2.071 ms | 2.482 ms |
+| Construction request through held start | 2.675 ms | 3.103 ms |
+| Construction through first fresh signal | 319.351 ms | 366.540 ms |
 
 Single observations include host control and serialization. Audio advances faster than real time.
-The 18 elapsed rows also include replacement, stall and held cases. They cannot establish
+The 22 host rows also include replacement, stall, stale and held cases. They cannot establish
 a deployment deadline, amplifier settling time or the scripted intervals above.
 
 ### Remaining work and reproduction
@@ -868,7 +899,7 @@ optical and Play recovery. Tasks 4.1 and 4.5 remain open. No production or threa
 From the DSP root on Linux x86_64 with Rust/Cargo 1.97.1, cached crates, Python 3.14.4, GNU
 patch, sed, tar and xz, run the [replay](phase-1-b/disposal.sh). It restores the archived
 lockfile, applies private snapshot serialization and lifecycle instrumentation only in a fresh
-export, runs strict probe Clippy and compares all 58 deterministic rows byte for byte.
+export, runs strict probe Clippy and compares all 62 deterministic rows byte for byte.
 
 ~~~bash
 p=openspec/changes/rebuild-protection-integration/phase-1-b
@@ -880,9 +911,11 @@ for row in map(json.loads, sys.stdin):
         print(row["case"], row["rate_hz"], row["retirement"], row["control"], row["result"])'
 ~~~
 
-The fresh export reproduced all rows. Checkout formatting, all-target all-feature Clippy,
-check, strict Clippy, schema and generated WebSocket checks passed. Default, PipeWire and
-debug with secure WebSocket each passed 364 engine and 48 schema tests. Each excluded
-`graph_installation_rechecks_transport_and_the_retired_prefix` because it opens the ALSA
-null PCM. f32 passed 361 and 48 plus strict Clippy. Both threaded graph rejection tests passed.
-Strict OpenSpec and diff checks passed. No live or non-host verification.
+The fresh export reproduced all rows. In separate temporary mutations the comparison rejected
+an extra interruption before the receipt, erasing powers at the new OBSERVE and retaining the
+old capture ring. The reviewed private export passed formatting, all-target all-feature Clippy
+and 364 engine and 48 schema tests. The original checkout checks at `abcc98e` also covered
+PipeWire, debug with secure WebSocket, f32, threaded rejection and generated WebSocket docs.
+All applicable runs excluded `graph_installation_rechecks_transport_and_the_retired_prefix`
+because it opens the ALSA null PCM. Strict OpenSpec and diff checks passed. No live or
+non-host verification.

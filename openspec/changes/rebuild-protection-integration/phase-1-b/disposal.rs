@@ -81,7 +81,7 @@ fn capture(frames: &[[i32; 4]]) -> AudioChunk {
 }
 
 // The rendezvous after each send lets the supervisor establish real backpressure.
-struct Input(Receiver<AudioChunk>, Sender<()>);
+struct Input(Receiver<Option<AudioChunk>>, Sender<()>);
 impl CaptureDevice for Input {
     fn start(
         &mut self,
@@ -89,7 +89,7 @@ impl CaptureDevice for Input {
         barrier: Arc<Barrier>,
         status: Sender<StatusMessage>,
         commands: Receiver<CommandMessage>,
-        _: Arc<RwLock<CaptureStatus>>,
+        capture_status: Arc<RwLock<CaptureStatus>>,
         _: Arc<ProcessingParameters>,
     ) -> Res<Box<JoinHandle<()>>> {
         let (rx, ack) = (self.0.clone(), self.1.clone());
@@ -101,21 +101,30 @@ impl CaptureDevice for Input {
                     crossbeam_channel::select! {
                         recv(commands) -> command => {
                             assert!(matches!(command,Ok(CommandMessage::Exit)));
-                            audio.send(AudioMessage::EndOfStream).unwrap();
                             break;
                         }
                         recv(rx) -> chunk => {
-                            audio.send(AudioMessage::Audio(chunk.unwrap())).unwrap();
+                            let Some(chunk) = chunk.unwrap() else {
+                                // Close callback ingress before acknowledging exclusion.
+                                // Keep the worker alive for the real Stop and EOS.
+                                drop(rx);
+                                ack.send(()).unwrap();
+                                assert!(matches!(commands.recv(),Ok(CommandMessage::Exit)));
+                                break;
+                            };
+                            crate::push_capture_audio_buffer(&capture_status,&chunk);
+                            audio.send(AudioMessage::Audio(chunk)).unwrap();
                             ack.send(()).unwrap();
                         }
                     }
                 }
+                audio.send(AudioMessage::EndOfStream).unwrap();
             },
         )?))
     }
 }
 
-struct Sink(Sender<AudioChunk>);
+struct Sink(Sender<AudioChunk>, Sender<usize>);
 impl PlaybackDevice for Sink {
     fn start(
         &mut self,
@@ -126,14 +135,19 @@ impl PlaybackDevice for Sink {
         _: Arc<ProcessingParameters>,
     ) -> Res<Box<JoinHandle<()>>> {
         let tx = self.0.clone();
+        let discarded = self.1.clone();
         Ok(Box::new(Builder::new().name("playback".into()).spawn(
             move || {
                 status.send(StatusMessage::PlaybackReady).unwrap();
                 barrier.wait();
+                let mut count = 0;
                 while let AudioMessage::Audio(chunk) = audio.recv().unwrap() {
                     // A disconnected sink discards all pending frames through EOS.
-                    let _ = tx.send(chunk);
+                    if tx.send(chunk).is_err() {
+                        count += 1;
+                    }
                 }
+                discarded.send(count).unwrap();
             },
         )?))
     }
@@ -141,24 +155,29 @@ impl PlaybackDevice for Sink {
 
 struct Run {
     pipeline: EnginePipeline,
-    input: Sender<AudioChunk>,
+    input: Sender<Option<AudioChunk>>,
     ack: Receiver<()>,
     output: Receiver<AudioChunk>,
+    discarded: Receiver<usize>,
+    status: StatusStructs,
     partial: Frames,
     pending: Vec<u8>,
     conversion: Vec<u8>,
 }
 
 impl Run {
-    fn start(config: &Configuration) -> Self {
+    fn start(config: &Configuration, shared: &StatusStructs) -> Self {
+        assert_eq!(shared.capture.read().audio_buffer.channel_count(), 0);
+        assert_eq!(shared.playback.read().audio_buffer.channel_count(), 0);
         let (input, rx) = bounded(0);
         let (tx, output) = bounded(0);
         let (done, ack) = bounded(0);
+        let (count, discarded) = bounded(1);
         let (mut pipeline, status) = start_with_devices(
             config,
-            &StatusStructs::default(),
+            shared,
             Box::new(Input(rx, done)),
-            Box::new(Sink(tx)),
+            Box::new(Sink(tx, count)),
         );
         for _ in 0..2 {
             match status.recv().unwrap() {
@@ -173,6 +192,8 @@ impl Run {
             input,
             ack,
             output,
+            discarded,
+            status: shared.clone(),
             partial: vec![],
             pending: vec![],
             conversion: vec![0xa5; BYTES],
@@ -180,8 +201,18 @@ impl Run {
     }
 
     fn send(&self, frames: &[[i32; 4]]) {
-        self.input.send(capture(frames)).unwrap();
+        let chunk = capture(frames);
+        self.input.send(Some(chunk)).unwrap();
         self.ack.recv().unwrap();
+    }
+
+    fn fence(&self) {
+        self.input.send(None).unwrap();
+        self.ack.recv().unwrap();
+        assert!(matches!(
+            self.input.try_send(Some(capture(&[[0; 4]; N]))),
+            Err(crossbeam_channel::TrySendError::Disconnected(_))
+        ));
     }
 
     fn candidate(&mut self, frames: &[[i32; 4]]) -> AudioChunk {
@@ -192,6 +223,7 @@ impl Run {
     }
 
     fn convert(&mut self, chunk: AudioChunk) -> &[u8] {
+        crate::push_playback_audio_buffer(&self.status.playback, &chunk);
         assert_eq!(
             chunk_to_buffer_rawbytes(chunk, &mut self.conversion, &S24_3_LE),
             (BYTES, 0)
@@ -206,11 +238,21 @@ impl Run {
         let partial = self.partial.len();
         drop(self.output);
         self.pipeline.stop(false);
+        assert_eq!(
+            self.status.capture.read().state,
+            crate::ProcessingState::Inactive
+        );
         drop((self.partial, self.pending, self.conversion));
+        let change = (
+            crate::config::ConfigChange::Devices,
+            previous,
+            crate::filters::fftconv::ConvCoeffCache::new(),
+        );
         json!({"partial_frames":partial,"pending_bytes":pending,
-            "callback_closed":self.input.send(capture(&[[0;4];N])).is_err(),
+            "discarded_blocks":self.discarded.recv().unwrap(),
+            "callback_closed":self.input.send(Some(capture(&[[0;4];N]))).is_err(),
             "command_closed":command.send(CommandMessage::Exit).is_err(),
-            "config_closed":config.send((crate::config::ConfigChange::Devices,previous,crate::filters::fftconv::ConvCoeffCache::new())).is_err()})
+            "config_closed":config.send(change).is_err()})
     }
 }
 
@@ -224,6 +266,7 @@ fn facts(engine: &SignalEngine) -> Value {
     }
     let obs = engine.observation();
     json!({"power_bits":powers,"boundary":engine.boundary(),"reset":obs.reset(),"origin":obs.origin(),
+        "continuity":engine.incident.continuity(),"fault_generation":engine.incident.generation(),
         "veto":obs.veto(),"credit":obs.healthy_frames(),"end":obs.end(),
         "members":engine.incident().map(Incident::members),"primary":engine.fault()})
 }
@@ -246,6 +289,7 @@ fn observe(run: &mut Run, engine: &mut SignalEngine, owner: u64, attempt: u64) -
     let start = engine.observation();
     let required = start.required_frames();
     assert_eq!(start.healthy_frames(), 0);
+    let mut baseline_power = Value::Null;
     for credit in (0..=required).step_by(N) {
         assert!(!engine.observation().ready());
         let mut block = run.candidate(&[[0; 4]; N]);
@@ -259,10 +303,13 @@ fn observe(run: &mut Run, engine: &mut SignalEngine, owner: u64, attempt: u64) -
         );
         assert!(run.convert(block).iter().all(|&b| b == 0));
         assert_eq!(engine.observation().healthy_frames(), credit);
+        if credit == 0 {
+            baseline_power = facts(engine)["power_bits"].take();
+        }
     }
     let end = engine.observation();
     assert!(end.ready());
-    json!({"attempt":attempt,"baseline_end":end.baseline_end(),"start":start.end(),
+    json!({"attempt":attempt,"baseline_end":end.baseline_end(),"baseline_power_bits":baseline_power,"start":start.end(),
         "credited":end.healthy_frames(),"required":required,"end":end.end()})
 }
 
@@ -306,22 +353,42 @@ pub fn run() {
     let binding = init["key"].take();
     let key = &binding;
     let file = format!("/proc/self/fd/{}", init["fd"]);
+    // v5 keeps this bundle across Stop. Only a fresh process gets new Arcs.
+    let shared = StatusStructs::default();
     let previous = match init["op"].as_str().unwrap() {
-        "old" => match retire(init, key, rate, &file) {
+        "old" => match retire(init, key, rate, &file, &shared) {
             Some(engine) => Some(engine),
             None => return,
         },
         "fresh" => None,
         _ => panic!("invalid initial state"),
     };
-    reconstruct(previous, key, rate, &file);
+    reconstruct(previous, key, rate, &file, &shared);
 }
 
-fn retire(mut init: Value, key: &Value, rate: usize, file: &str) -> Option<SignalEngine> {
+fn overload(run: &mut Run, engine: &mut SignalEngine) {
+    engine.begin(Context::PreRelease);
+    let mut chunk = run.candidate(&[[i32::MAX, 0, 0, 0]; N]);
+    assert_eq!(
+        engine.process(&mut chunk.waveforms, N, Main::Observable, true),
+        Output::Silence
+    );
+    assert!(engine.fault().is_some() && engine.observation().veto());
+}
+
+fn retire(
+    mut init: Value,
+    key: &Value,
+    rate: usize,
+    file: &str,
+    shared: &StatusStructs,
+) -> Option<SignalEngine> {
     let (config, plan) = prepare(rate);
-    let mut run = Run::start(&config);
+    let mut run = Run::start(&config, shared);
     let mut engine = SignalEngine::new(plan, Context::PreRelease);
     observe(&mut run, &mut engine, 1, 8);
+    crate::spectrum::request_spectrum_data(crate::SpectrumSide::Capture);
+    crate::spectrum::request_spectrum_data(crate::SpectrumSide::Playback);
     // A converted, unsubmitted diagnostic on lane 2 is pending at withdrawal.
     let mut prior = [[0; 4]; N];
     prior[3][2] = 1 << 24;
@@ -366,25 +433,26 @@ fn retire(mut init: Value, key: &Value, rate: usize, file: &str) -> Option<Signa
         return None;
     }
     if init["trip"] == true {
-        engine.begin(Context::PreRelease);
-        let mut chunk = run.candidate(&[[i32::MAX, 0, 0, 0]; N]);
-        assert_eq!(
-            engine.process(&mut chunk.waveforms, N, Main::Observable, true),
-            Output::Silence
-        );
-        assert!(engine.fault().is_some() && engine.observation().veto());
+        overload(&mut run, &mut engine);
     }
-    // No later block is assessed. The remaining pipeline output is discarded.
-    serde_json::to_writer(File::create(file).unwrap(), &(key, engine.snapshot())).unwrap();
+    // Interruption advances the boundary and clears instantaneous veto evidence.
+    // Retain that restriction with the checkpoint, separately from readiness.
+    let veto = engine.observation().veto();
+    engine.interrupt();
+    serde_json::to_writer(File::create(file).unwrap(), &(key, veto, engine.snapshot())).unwrap();
     run.partial.extend_from_slice(&frames[..17]);
-    reply(json!({"held_bytes":BYTES,"history":facts(&engine)}));
-    let mut cmd = next();
-    if cmd["op"] == "premature" && cmd["key"] == *key {
-        run.partial.clear();
-        reply(json!({"partial":run.partial.len()}));
-        cmd = next();
-    }
+    reply(json!({"held_bytes":BYTES,"history":facts(&engine),"veto":veto}));
+    let permit = next();
+    assert_eq!(permit["op"], "premature");
+    assert_eq!(permit["key"], *key);
+    run.partial.clear();
+    reply(json!({"partial":run.partial.len()}));
+    let cmd = next();
     assert_eq!(cmd["op"], "late");
+    // Negative control. A later completed assessment invalidates the sealed record.
+    if cmd["newer"] == true {
+        overload(&mut run, &mut engine);
+    }
     // Capture suffix alone into the assembly buffer. The queue stress copies
     // are independent possible stores, never new Backend writes.
     run.partial.extend_from_slice(&frames[17..]);
@@ -403,6 +471,11 @@ fn retire(mut init: Value, key: &Value, rate: usize, file: &str) -> Option<Signa
         run.send(&frames);
     }
     reply(json!({"late":run.partial,"queued":4}));
+    let fence = next();
+    assert_eq!(fence["op"], "fence");
+    assert_eq!(fence["key"], *key);
+    run.fence();
+    reply(json!({"fenced":key,"history":facts(&engine)}));
     loop {
         let cmd = next();
         if cmd["op"] == "teardown" && cmd["key"] == *key {
@@ -417,13 +490,38 @@ fn retire(mut init: Value, key: &Value, rate: usize, file: &str) -> Option<Signa
         assert_eq!(next()["op"], "exit");
         return None;
     }
-    // Rayon pool destruction requests worker exit asynchronously.
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(1);
-    while std::fs::read_dir("/proc/self/task").unwrap().count() != 1 {
-        assert!(std::time::Instant::now() < until, "worker did not exit");
-        std::thread::yield_now();
+    // Stop can return before Rayon finishes shutting down. Require a separate
+    // supervisor observation of the original worker set before issuing a receipt.
+    reply(json!({"joined":true}));
+    let observed = next();
+    assert_eq!(observed["op"], "workers-gone");
+    assert_eq!(observed["key"], *key);
+    assert_eq!(std::fs::read_dir("/proc/self/task").unwrap().count(), 1);
+    assert_eq!(stopped["discarded_blocks"], 4);
+    // The shared diagnostic rings still contain raw samples after Stop. Only
+    // retire them after the last possible producer has exited.
+    {
+        let mut cap = shared.capture.write();
+        assert!(
+            cap.audio_buffer
+                .read_latest(N, Some(0))
+                .unwrap()
+                .iter()
+                .any(|&v| v != 0.)
+        );
+        cap.audio_buffer = Default::default();
     }
-    engine.interrupt();
+    {
+        let mut pb = shared.playback.write();
+        assert_eq!(
+            pb.audio_buffer.read_latest(2 * N, Some(2)).unwrap()[3],
+            1. / 128.
+        );
+        pb.audio_buffer = Default::default();
+    }
+    assert_eq!(shared.capture.read().audio_buffer.channel_count(), 0);
+    assert_eq!(shared.playback.read().audio_buffer.channel_count(), 0);
+    stopped["spectrum_rings_retired"] = json!(true);
     for check in ["callback_closed", "command_closed", "config_closed"] {
         assert_eq!(stopped[check], true);
     }
@@ -433,7 +531,13 @@ fn retire(mut init: Value, key: &Value, rate: usize, file: &str) -> Option<Signa
     Some(engine)
 }
 
-fn reconstruct(previous: Option<SignalEngine>, key: &Value, rate: usize, file: &str) {
+fn reconstruct(
+    previous: Option<SignalEngine>,
+    key: &Value,
+    rate: usize,
+    file: &str,
+    shared: &StatusStructs,
+) {
     let construct = loop {
         let cmd = next();
         if cmd["op"] == "exit" {
@@ -445,6 +549,9 @@ fn reconstruct(previous: Option<SignalEngine>, key: &Value, rate: usize, file: &
             && cmd["owner"].is_u64()
             && cmd["successor"].is_string()
             && cmd["successor"] != *key
+            && previous
+                .as_ref()
+                .is_none_or(|old| cmd["boundary"] == json!(old.boundary()))
         {
             break cmd;
         }
@@ -455,9 +562,10 @@ fn reconstruct(previous: Option<SignalEngine>, key: &Value, rate: usize, file: &
         old.install_after_retirement(plan).unwrap();
         old
     } else {
-        let (source, snapshot): (Value, Snapshot) =
+        let (source, veto, snapshot): (Value, bool, Snapshot) =
             serde_json::from_reader(File::open(file).unwrap()).unwrap();
         assert_eq!(source, *key);
+        assert!(!veto || construct["veto"] == true);
         let expected = serde_json::from_value(construct["boundary"].clone()).unwrap();
         let Ok(engine) = SignalEngine::restore(plan, expected, Some(snapshot)) else {
             reply(json!({"denied":true}));
@@ -465,7 +573,7 @@ fn reconstruct(previous: Option<SignalEngine>, key: &Value, rate: usize, file: &
         };
         engine
     };
-    let mut run = Run::start(&config);
+    let mut run = Run::start(&config, shared);
     let new = &construct["successor"];
     let mut observing = false;
     reply(json!({"held":true,"history":facts(&engine)}));

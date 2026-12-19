@@ -3,15 +3,17 @@
 import fcntl
 import gzip
 import json
+import math
 import os
 import signal
+import struct
 import subprocess
 import sys
 from collections import defaultdict
 from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
-from time import monotonic_ns
+from time import monotonic_ns, sleep
 
 BACKEND = Path("../CarmillaBackend/docs/b-p1a-integrated")
 KEY = "case variant rate_hz attempt outcome retirement control".split()
@@ -131,14 +133,22 @@ def teardown(key, ticket, facts):
     )
 
 
+def can_dispose(key, ticket, facts):
+    return (
+        teardown(key, ticket, facts)
+        and facts["exclusive"]
+        and facts["settled"]
+        and facts["ingress_fenced"]
+    )
+
+
 def credit(key, ticket, facts):
-    if not teardown(key, ticket, facts):
+    if not can_dispose(key, ticket, facts):
         return False
     if not all(
         facts[k]
         for k in (
-            "exclusive",
-            "settled",
+            "observed_order",
             "protected",
             "commands",
             "evidence",
@@ -183,6 +193,8 @@ def must_replace(facts):
 def construct(key, ticket, facts, approval, new, fresh):
     return (
         credit(key, ticket, facts)
+        and facts["approved_ns"] is not None
+        and facts["checked_ns"] < facts["approved_ns"]
         and approval == ("construct-held", key, new)
         and new != key
         and (fresh or not must_replace(facts))
@@ -202,6 +214,8 @@ def denials(key, ticket, facts, new, fresh):
         for flag in (
             "exclusive",
             "settled",
+            "ingress_fenced",
+            "observed_order",
             "protected",
             "continuous_inhibit",
             "watchdog_hold",
@@ -215,6 +229,7 @@ def denials(key, ticket, facts, new, fresh):
     }
     latest = facts["last_effect_ns"][1]
     cases.update(
+        early_approval={"approved_ns": facts["checked_ns"]},
         foreign={"scope": "other"},
         missing_last={"last_effect_ns": None},
         equal={"private_ns": [latest, latest + MS]},
@@ -256,18 +271,19 @@ class Probe:
         self.p = process
         self.tasks = Path(f"/proc/{process.pid}/task")
 
+    def worker_ids(self):
+        return sorted(int(t.name) for t in self.tasks.iterdir() if int(t.name) != self.p.pid)
+
     def workers(self):
-        return sorted(
-            (t / "comm").read_text().strip()
-            for t in self.tasks.iterdir()
-            if int(t.name) != self.p.pid
-        )
+        return sorted((self.tasks / str(t) / "comm").read_text().strip() for t in self.worker_ids())
 
     def send(self, op, **kw):
         self.p.stdin.write((encode(dict(op=op, **kw)) + "\n").encode())
         self.p.stdin.flush()
 
     def ask(self, op, seconds=5, **kw):
+        if seconds <= 0:
+            raise TimeoutError("expired before request")
         signal.setitimer(signal.ITIMER_REAL, seconds)
         try:
             self.send(op, **kw)
@@ -285,12 +301,14 @@ class Probe:
 @contextmanager
 def process(fd, fixture=""):
     env = os.environ.copy()
-    for name in ("PARK_PROCESSING", "DETACH_PROCESSING"):
+    for name in ("PARK_PROCESSING", "DETACH_PROCESSING", "PARK_POOL"):
         env.pop(name, None)
     if fixture in ("detached", "stall"):
         env["PARK_PROCESSING"] = "1"
     if fixture == "detached":
         env["DETACH_PROCESSING"] = "1"
+    if fixture == "pool-stall":
+        env["PARK_POOL"] = "1"
     with subprocess.Popen(
         [sys.argv[1]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, pass_fds=(fd,), env=env
     ) as p:
@@ -302,29 +320,48 @@ def process(fd, fixture=""):
                 p.wait(timeout=5)
 
 
-def seal(fd, key, history):
+def seal(fd, key, history, veto):
     fcntl.fcntl(
         fd,
         fcntl.F_ADD_SEALS,
         fcntl.F_SEAL_WRITE | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_SEAL,
     )
     raw = os.pread(fd, os.fstat(fd).st_size, 0)
-    identity, snapshot = json.loads(raw)
+    identity, saved_veto, snapshot = json.loads(raw)
     assert identity == key and snapshot["boundary"] == history["boundary"]
-    assert snapshot["incident"]["complete"]
-    assert snapshot["incident"]["primary"] == history["primary"]
+    assert saved_veto == veto
+    observation = snapshot["observation"]
+    assert all(observation[k] == history[k] for k in ("end", "reset", "origin"))
+    assert observation["baseline_end"] is None
+    incident = snapshot["incident"]
+    assert incident["complete"] and incident["generation"] == history["fault_generation"]
+    assert incident["continuity"] == history["continuity"]
+    assert incident["primary"] == history["primary"] and incident["members"] == (
+        history["members"] or []
+    )
     assert len(snapshot["loads"]) == snapshot["load_count"] == 6
     assert all(load["boundary"] == history["boundary"] for load in snapshot["loads"])
-    assert len(history["power_bits"]) == 2 and all(
-        min(p) > 0 for p in history["power_bits"].values()
-    )
+    # Compare actual serialized values and load identity with the in-memory report.
+    loads = {bytes(load["id"]).rstrip(b"\0").decode(): load for load in snapshot["loads"]}
+    assert set(history["power_bits"]) == {"tw_l", "tw_r"}
+    for lane, name in enumerate(("tw_l", "tw_r")):
+        load = loads[name]
+        assert load["signal"]["lane"] == lane
+        powers = [load[k]["value"] for k in ("short", "long")]
+        assert min(powers) > 0 and powers == list(map(as_power, history["power_bits"][name]))
     return sha256(raw).hexdigest()
+
+
+def as_power(bits):
+    return struct.unpack(">d", bits.to_bytes(8, "big"))[0]
 
 
 def retained(old, now):
     assert now["credit"] == 0
-    for name in ("power_bits", "primary", "members", "reset", "end"):
+    for name in ("power_bits", "primary", "members", "reset", "end", "fault_generation"):
         assert old[name] == now[name], name
+    assert now["continuity"] > old["continuity"]
+    assert old["boundary"]["credited_end"] == now["boundary"]["credited_end"]
 
 
 def music_allowed(
@@ -350,9 +387,16 @@ def reopen(d, key, new, facts, row, host, frames, owner):
     assert d.ask("observe", key=key, owner=owner) == {"denied": True}
     assert d.ask("construct", **(args | {"hold": False})) == {"denied": True}
     assert d.ask("construct", **(args | {"key": "foreign"})) == {"denied": True}
+    if not must_replace(facts):
+        stale = history["boundary"] | {"sequence": history["boundary"]["sequence"] - 1}
+        assert d.ask("construct", **(args | {"boundary": stale})) == {"denied": True}
+        row["denied"].append("stale_live_boundary")
     start = monotonic_ns()
+    host["construct_start_ns"] = start
+    assert host["private_disposal_ns"][1] < host["construct_approval_ns"] < start
     opened = d.ask("construct", **args)
     assert opened["held"] and d.workers() == WORKERS
+    host["successor_tids"] = d.worker_ids()
     host["construct_ns"] = monotonic_ns() - start
     retained(history, opened["history"])
     assert opened["history"]["origin"] == history["origin"] + 1
@@ -372,6 +416,13 @@ def reopen(d, key, new, facts, row, host, frames, owner):
     assert window["required"] == window["credited"] == required
     assert window["start"] == history["end"] == window["baseline_end"] - 256
     assert window["end"] == window["baseline_end"] + required and window["attempt"] == 9
+    # Independent closed-form result for the first observable block of zeros.
+    # No time spent stopped belongs in either exponent.
+    for load, before in history["power_bits"].items():
+        after = window["baseline_power_bits"][load]
+        for b, a, tau in zip(before, after, (0.005 / 2.5, 0.010), strict=True):
+            expected = as_power(b) * math.exp(-256 / (row["rate_hz"] * tau))
+            assert math.isclose(as_power(a), expected, rel_tol=1e-13)
     assert d.ask("open", key=key, owner=owner) == {"denied": True}
     row["window"] = window
     row["opening_sha256"] = pcm(ZERO, d.ask("open", key=new, owner=owner))
@@ -401,41 +452,79 @@ def reopen(d, key, new, facts, row, host, frames, owner):
     return "clean"
 
 
-def dispose(old, key, fixture, facts, row):
-    history = row["history"]
-    fresh = must_replace(facts)
-    if fixture in ("death", "dead-trip"):
+def dispose(old, key, fixture, facts, row, host):
+    """The one-second host budget covers Stop, the census and the disposal report."""
+    start = monotonic_ns()
+    deadline = start + 1000 * MS
+    if fixture in ("death", "dead-trip", "stale-death"):
         old.reap(kill=True)
-    elif fixture == "stall":
-        try:
-            old.ask("teardown", key=key, seconds=1)
-        except TimeoutError:
-            row["stalled_workers"] = old.workers()
-            assert "processing" in row["stalled_workers"]
-            old.reap(kill=True)
-        else:
-            raise AssertionError("Stop reported disposal with a parked worker")
     else:
-        receipt = old.ask("teardown", key=key, seconds=1)
+        response = old.ask("teardown", key=key, seconds=1)
         if fixture == "detached":
             row["workers_after_stop"] = old.workers()
-            assert "processing" in row["workers_after_stop"] and not receipt["config_closed"]
+            assert "processing" in row["workers_after_stop"] and not response["config_closed"]
             old.send("exit")
             old.reap()
             return False
-        assert old.workers() == []
-        assert receipt["receipt"] == key
-        assert receipt["partial_frames"] == 239 and receipt["pending_bytes"] == 18432
-        assert all(receipt[name] for name in ("command_closed", "callback_closed", "config_closed"))
-        retained(history, receipt["history"])
-        facts["receipt"] = receipt.pop("receipt")
-        row["stop"] = receipt
-        assert old.ask("observe", key=key) == {"denied": True}
-        assert old.ask("teardown", key=key) == {"denied": True}
-        assert old.workers() == []
-        if fresh:
-            old.send("exit")
-            old.reap()
+        if fixture == "stall":
+            assert response == {"parked": "processing"}
+        else:
+            assert response == {"joined": True}
+            host["joined_ns"] = monotonic_ns()
+        # The device and processing joins alone cannot account for asynchronous
+        # pool exit. A timed-out process never gets the workers-gone message.
+        while old.worker_ids() and monotonic_ns() < deadline:
+            sleep(0.001)
+        remaining = old.worker_ids()
+        if remaining:
+            assert fixture in ("stall", "pool-stall")
+            assert set(remaining) <= set(host["old_tids"])
+            row["stalled_workers"] = old.workers()
+            if fixture == "pool-stall":
+                assert row["stalled_workers"] == ["process-wrk-0"]
+            else:
+                assert "processing" in row["stalled_workers"]
+            host["stalled_tids"] = remaining
+            old.reap(kill=True)
+        else:
+            assert fixture not in ("stall", "pool-stall") and not old.workers()
+            host["workers_gone_ns"] = monotonic_ns()
+            receipt = old.ask("workers-gone", key=key, seconds=(deadline - monotonic_ns()) / 1e9)
+            host["receipt_ns"] = monotonic_ns()
+            assert host["receipt_ns"] <= deadline
+            assert receipt["receipt"] == key
+            assert receipt["partial_frames"] == 239 and receipt["pending_bytes"] == 18432
+            assert receipt["discarded_blocks"] == row["after_premature_flush"]["queued_blocks"]
+            assert receipt["spectrum_rings_retired"]
+            assert all(
+                receipt[name] for name in ("command_closed", "callback_closed", "config_closed")
+            )
+            assert receipt["history"] == row["history"] == row["fence_history"]
+            facts["receipt"] = receipt.pop("receipt")
+            facts["teardown_ok"] = True
+            row["stop"] = receipt
+            assert old.ask("observe", key=key) == {"denied": True}
+            assert old.ask("teardown", key=key) == {"denied": True}
+            assert not old.workers()
+            if must_replace(facts):
+                old.send("exit")
+                old.reap()
+    end = monotonic_ns()
+    host["private_disposal_ns"] = [start, end]
+    host["retire_ns"] = end - start
+    facts["old_process_gone"] = old.p.returncode is not None
+    facts["death"] = old.p.returncode == -signal.SIGKILL
+    facts["workers_gone"] = facts["old_process_gone"] or not old.worker_ids()
+    facts["observed_order"] = (
+        host["premature_flush_ns"][1]
+        < host["late_input_ns"][0]
+        <= host["late_input_ns"][1]
+        < host["fence_ns"][0]
+        <= host["fence_ns"][1]
+        < start
+        <= end
+    )
+    assert facts["observed_order"]
     return True
 
 
@@ -483,7 +572,7 @@ def exercise(o, rows, fixture, fd, row, host):
         row["held_bytes"] = report["held_bytes"]
         history = row["history"] = report["history"]
         assert history["credit"] == 0
-        row["checkpoint_sha256"] = seal(fd, key, history)
+        row["checkpoint_sha256"] = seal(fd, key, history, report["veto"])
         if base and o["retirement"] != "cleared":
             # No exclusion or final effect proof. End the disposable trial without credit.
             old.reap(kill=True)
@@ -496,13 +585,14 @@ def exercise(o, rows, fixture, fd, row, host):
             supplied = data(rows, "C", "retire", kind="scripted")[-1][0]
             assert supplied["no_pending_call"] and supplied["exclusive_closure"]
             assert data(rows, "F", "reap") == [0]
-        death = fixture in ("death", "dead-trip", "stall")
         vetoes = []
         if fixture in ("trip", "dead-trip"):
-            assert history["veto"] and len(history["members"]) >= 3
+            assert report["veto"] and {
+                member["first"]["reason"] for member in history["members"]
+            } == {"Peak", "ShortPower", "LongPower"}
         if history["primary"]:
             vetoes.append("incident")
-        if history["veto"]:
+        if report["veto"]:
             vetoes.append("detector-veto")
         if fixture == "veto":
             vetoes.append("watchdog-veto")
@@ -513,30 +603,31 @@ def exercise(o, rows, fixture, fd, row, host):
             scope=key,
             continuous_inhibit=True,
             watchdog_hold=True,
-            exclusive=True,
+            exclusive=False,
+            ingress_fenced=False,
+            observed_order=False,
             settled=o["outstanding"] is None,
             protected=True,
             owner_reconciled=True,
             output=True,
             commands=True,
             evidence=True,
-            history=True,
+            history=False,
             workers_gone=False,
             last_effect_ns=[T + 16 * MS, T + 17 * MS],
-            private_ns=None,
+            private_ns=[T + 18 * MS, T + 19 * MS],
             external_ns=None,
-            death=death,
+            death=False,
             destruction=None,
             receipt=None,
             old_process_gone=False,
             owner_loss=base,
-            teardown_ok=not death,
+            teardown_ok=False,
             integrity=True,
             local_change=True,
             checked_ns=T + 21 * MS,
+            approved_ns=None,
         )
-        fresh = must_replace(facts)
-        row["lifetime"] = "fresh" if fresh else "same-process"
         ticket = ("teardown", key)
         assert teardown(key, ticket, facts)
         for field in ("boot", "operation", "destination", "rate"):
@@ -547,14 +638,19 @@ def exercise(o, rows, fixture, fd, row, host):
         assert not teardown(key, ticket, facts | {"continuous_inhibit": False})
         assert not credit(key, ticket, facts)
         row["teardown_ns"] = T + 12 * MS
+        host["old_tids"] = old.worker_ids()
+        start = monotonic_ns()
         assert old.ask("premature", key=key) == {"partial": 0}
+        host["premature_flush_ns"] = [start, monotonic_ns()]
         if fixture == "retain-partial":
             leaked = old.ask("late", drain=True)["leaked"]
             assert leaked == samples[17:] + ZERO[:17]
             row["partial_leaked_frames"] = sum(any(f) for f in leaked)
             old.reap()
             return "old-samples-detected"
-        late = old.ask("late")
+        start = monotonic_ns()
+        late = old.ask("late", newer=fixture == "stale-death")
+        host["late_input_ns"] = [start, monotonic_ns()]
         assert late["late"] == samples[17:] and late["queued"] == 4
         row["after_premature_flush"] = dict(
             flush_ns=[T + 13 * MS, T + 14 * MS],
@@ -562,22 +658,67 @@ def exercise(o, rows, fixture, fd, row, host):
             queued_blocks=late["queued"],
             credited=False,
         )
-        assert old.ask("construct", key=key) == {"denied": True}
-        assert old.ask("teardown", key="other") == {"denied": True}
+        assert not can_dispose(key, ticket, facts)
+        # Exclusive destination closure is external. Callback exclusion is
+        # separately observed in the private capture thread.
+        facts["exclusive"] = True
+        assert not can_dispose(key, ticket, facts)
         start = monotonic_ns()
-        if not dispose(old, key, fixture, facts, row):
+        fence = old.ask("fence", key=key)
+        host["fence_ns"] = [start, monotonic_ns()]
+        facts["ingress_fenced"] = fence["fenced"] == key
+        row["fence_history"] = fence["history"]
+        assert can_dispose(key, ticket, facts)
+        assert not can_dispose(key, ticket, facts | {"exclusive": False})
+        assert not can_dispose(key, ticket, facts | {"settled": False})
+        assert old.ask(
+            "construct",
+            key=key,
+            hold=True,
+            owner=owner,
+            successor="early",
+            boundary=history["boundary"],
+            veto=False,
+        ) == {"denied": True}
+        assert old.ask("teardown", key="other") == {"denied": True}
+        if not dispose(old, key, fixture, facts, row, host):
             return "stop-returned-with-processing-alive"
-        host["retire_ns"] = monotonic_ns() - start
-        facts["old_process_gone"] = old.p.returncode is not None
-        facts["workers_gone"] = facts["old_process_gone"] or old.workers() == []
-        facts["private_ns"] = [T + 18 * MS, T + 19 * MS]
+        start = host["private_disposal_ns"][0]
+        # Re-read the parent's sealed record after termination. A later
+        # completed assessment makes even a well-formed old record stale.
+        raw = os.pread(fd, os.fstat(fd).st_size, 0)
+        facts["history"] = (
+            sha256(raw).hexdigest() == row["checkpoint_sha256"] and history == fence["history"]
+        )
         facts["external_ns"] = [T + 19 * MS, T + 20 * MS]
-        if death:
+        if facts["death"]:
             assert not credit(key, ticket, facts) and old.p.returncode == -signal.SIGKILL
             # The observer owns the exact child and verified its reap. No other
             # process shares the private DSP heap. Device closure remains separate.
             facts["destruction"] = key
+        if fixture == "stale-death":
+            latest = fence["history"]
+            assert (
+                latest["end"] == history["end"] + 256
+                and latest["primary"]
+                and latest["veto"]
+                and not history["primary"]
+            )
+            row["restrictions"] = ["incident", "detector-veto", "stale-checkpoint"]
+            assert not facts["history"] and not credit(key, ticket, facts)
+            # Even an otherwise timely approval cannot make this record current.
+            assert not construct(
+                key,
+                ticket,
+                facts | {"approved_ns": T + 22 * MS},
+                ("construct-held", key, "new"),
+                "new",
+                True,
+            )
+            return "blocked-stale-checkpoint"
         assert credit(key, ticket, facts)
+        fresh = must_replace(facts)
+        row["lifetime"] = "fresh" if fresh else "same-process"
         if base:
             (successor,) = data(rows, "B", "constructed", 15)
             (pids,) = data(rows, "I", "registration", 15)
@@ -593,9 +734,12 @@ def exercise(o, rows, fixture, fd, row, host):
             frames = [[0, 0, 0, 0] for _ in range(256)]
             frames[37][0] = 1 << 24
         new = digest([key, successor, owner, 9])
+        assert not construct(key, ticket, facts, ("construct-held", key, new), new, fresh)
+        facts["approved_ns"] = T + 22 * MS
+        host["construct_approval_ns"] = monotonic_ns()
         row["denied"] = denials(key, ticket, facts, new, fresh)
         row["successor"] = new
-        row["construct_held_ns"] = T + 22 * MS
+        row["construct_held_ns"] = facts["approved_ns"]
         row["commands_denied"] = [
             "wrong-key",
             "unheld",
@@ -648,8 +792,10 @@ def fixtures(o):
                 "veto",
                 "death",
                 "dead-trip",
+                "stale-death",
                 "detached",
                 "stall",
+                "pool-stall",
             )
 
 
