@@ -6,7 +6,7 @@ use std::io::{self, Write};
 use std::mem::{size_of, zeroed};
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 
-pub(super) struct Socket(RawFd);
+pub(super) struct Socket(File);
 
 impl Socket {
     pub fn inherited() -> Res<Self> {
@@ -33,7 +33,8 @@ impl Socket {
         {
             return Err("expected private seqpacket".into());
         }
-        Ok(Self(fd))
+        // SAFETY: the launcher transfers this validated endpoint once.
+        Ok(Self(unsafe { <File as FromRawFd>::from_raw_fd(fd) }))
     }
 
     pub fn recv(&self) -> Res<(Request, Vec<File>)> {
@@ -51,7 +52,7 @@ impl Socket {
         msg.msg_control = control.as_mut_ptr().cast();
         msg.msg_controllen = size_of_val(&control);
         // SAFETY: recvmsg initializes the headers, bounds and received fds.
-        let n = unsafe { libc::recvmsg(self.0, &mut msg, libc::MSG_CMSG_CLOEXEC) };
+        let n = unsafe { libc::recvmsg(self.0.as_raw_fd(), &mut msg, libc::MSG_CMSG_CLOEXEC) };
         if n <= 0 {
             return Err("control lost".into());
         }
@@ -108,7 +109,7 @@ impl Socket {
                     *libc::CMSG_DATA(h).cast::<RawFd>().add(i) = f.as_raw_fd();
                 }
             }
-            if libc::sendmsg(self.0, &msg, libc::MSG_NOSIGNAL) != bytes.len() as isize {
+            if libc::sendmsg(self.0.as_raw_fd(), &msg, libc::MSG_NOSIGNAL) != bytes.len() as isize {
                 return Err(io::Error::last_os_error().into());
             }
         }

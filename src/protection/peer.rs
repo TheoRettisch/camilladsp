@@ -1,6 +1,7 @@
 //! Device-free managed worker. Built only into the private libtest target.
 //! A single owner serializes the final guard, history and memory sink.
 //! Commands, fault rendezvous and diagnostics run outside DSP processing.
+mod autonomous;
 mod history;
 mod local;
 mod pcm;
@@ -45,6 +46,7 @@ struct Emergency {
     page: Page<10>,
     ticket: u64,
     now: u64,
+    published: u64,
 }
 fn trip<R>(f: impl FnOnce(&mut Emergency) -> R) -> R {
     EMERGENCY.with_borrow_mut(|p| f(p.as_mut().expect("registered trip page")))
@@ -52,7 +54,13 @@ fn trip<R>(f: impl FnOnce(&mut Emergency) -> R) -> R {
 fn restrict(reason: u64, frame: u64) {
     trip(|t| {
         if t.page.words[8] == 0 {
-            t.page.publish(&[t.ticket, t.now, t.now, reason, frame]);
+            let origin = autonomous::clock(t.now);
+            let store = autonomous::clock(origin);
+            let signalled = t.page.publish(&[t.ticket, origin, store, reason, frame]);
+            t.published = autonomous::clock(store);
+            if !signalled && autonomous::active() {
+                panic!("mandatory restriction delivery failed");
+            }
             cut("primary");
         }
     })
@@ -104,6 +112,8 @@ struct Worker {
     saved_incident: Option<Incident>,
     pending: Option<Frames>,
     clean: bool,
+    measured: [u64; 4],
+    nonzero: usize,
 }
 
 impl Worker {
@@ -120,6 +130,7 @@ impl Worker {
             page,
             ticket: 0,
             now: 0,
+            published: 0,
         }));
         let mut history = trip(|t| History::new(scope, &engine, assessment.file(), t.page.file()))?;
         let mut through = 0;
@@ -182,6 +193,8 @@ impl Worker {
             saved_incident: None,
             pending: None,
             clean: true,
+            measured: [0; 4],
+            nonzero: 0,
         })
     }
 
@@ -246,6 +259,8 @@ impl Worker {
         if !self.history.commit(&self.engine, now) {
             return Err("retention failed".into());
         }
+        let now = autonomous::clock(now);
+        self.measured[1] = now;
         let state = if safe && clear() { 1 } else { 3 };
         if !self
             .assessment
@@ -253,6 +268,7 @@ impl Worker {
         {
             return Err("completion failed".into());
         }
+        self.measured[2] = autonomous::clock(now);
         Ok(())
     }
 
@@ -374,6 +390,14 @@ impl Worker {
         } else {
             0
         };
+        if autonomous::active() {
+            self.nonzero = block
+                .waveforms
+                .iter()
+                .flatten()
+                .filter(|&&v| v != 0.)
+                .count();
+        }
         let result = if let Some([start, end]) = preview {
             let proof = Self::proof(&mut self.engine, start, end);
             self.engine
@@ -387,6 +411,9 @@ impl Worker {
                 Delivery::Managed { held: !send },
             )
         };
+        let now = autonomous::clock(now);
+        self.measured = [now, 0, 0, 0];
+        let stale = stale || now >= s.deadline;
         let after = self.engine.observation();
         r.decision = Some(after);
         if result != Output::Discard && self.engine.incident.complete() {
@@ -458,6 +485,14 @@ impl Worker {
             self.sink.authorize(self.history.record.span);
             self.backlog = backlog;
             cut("authorized");
+        } else if autonomous::active() && healthy && self.gate == Gate::Held {
+            // Validate conversion of containment zeros without authorizing an offer.
+            self.sink.bind(&block);
+            if block.waveforms.iter().flatten().any(|&v| v != 0.) || !self.sink.convert(block) {
+                self.fail(autonomous::clock(now));
+                return Err("held conversion failed".into());
+            }
+            self.measured[3] = autonomous::clock(now);
         } else {
             crate::utils::stash::recycle_chunk(block);
         }
@@ -642,6 +677,10 @@ fn serve(local: bool) -> Res<()> {
             let _ = socket.reply(seq, "error", json!({}), &[]);
             eprintln!("D closed at {seq}: {e}");
             return Ok(());
+        }
+        if ready && autonomous::active() {
+            drop(socket);
+            return autonomous::run(worker.as_mut().ok_or("missing worker")?);
         }
         if stop {
             return Ok(());
