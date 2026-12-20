@@ -1,0 +1,189 @@
+--- a/src/processing.rs
++++ b/src/processing.rs
+@@ -144,12 +144,16 @@
+             audio_workgroup::join_current_thread(&format!("Filter worker {}", ctx.index()))
+         });
+     }
++    let mut guard = crate::protection::disposal::suspension::worker::start();
+     debug!("Processing loop starts now!");
+     loop {
+         match rx_cap.recv() {
+             Ok(AudioMessage::Audio(mut chunk)) => {
+                 //trace!("AudioMessage::Audio received");
+                 chunk = pipeline.process_chunk(chunk);
++                if let Some(owner) = &mut guard {
++                    owner.assess(&mut chunk);
++                }
+                 // Rate adjust refers the playback levels to this time, see `LatencyReference`.
+                 chunk.sent = Instant::now();
+                 let msg = AudioMessage::Audio(chunk);
+--- a/src/protection.rs
++++ b/src/protection.rs
+@@ -551,6 +551,9 @@
+             );
+             finite &= !stats.nonfinite;
+             self.lanes[lane] = stats;
++            if lane == 11 {
++                disposal::suspension::worker::scan();
++            }
+         }
+         if !complete {
+             events.invalid(&mut self.coverage, Reason::Coverage, None, 0);
+--- a/src/protection/policy.rs
++++ b/src/protection/policy.rs
+@@ -11,7 +11,7 @@
+ #[derive(Clone, Copy, Debug, Default)]
+ pub(super) struct History {
+     pub power: Power,
+-    preview: Option<Power>,
++    pub(super) preview: Option<Power>,
+     rms_frames: u64,
+     tone_frames: u64,
+     dc_frames: u64,
+@@ -187,22 +187,22 @@
+     fn observe(
+         self,
+         candidate: &mut f64,
+-        mut exposure: Option<&mut f64>,
++        exposure: (&mut f64, PowerStep, Option<bool>),
+         samples: &[f64],
+         mean: f64,
+         observable: bool,
+         limit: f64,
+     ) -> Trace {
+         // Attribution stays at the exclusive block end in both revisions.
+-        let incoming = *candidate >= limit || exposure.as_deref().is_some_and(|x| *x >= limit);
++        let (state, normal, may_cool) = exposure;
++        let incoming = *candidate >= limit || *state >= limit;
+         let mut trace = Trace::single(samples.len(), incoming);
+         let mut advance = |power| {
+             self.update(candidate, power, observable);
+-            let mut hit = *candidate >= limit;
+-            if let Some(state) = exposure.as_deref_mut() {
+-                self.update(state, power, observable);
+-                hit |= *state >= limit;
++            if let Some(cool) = may_cool {
++                normal.update(state, power, cool);
+             }
++            let hit = *candidate >= limit || *state >= limit;
+             trace.observe(samples.len(), hit);
+         };
+         if self.per_block {
+@@ -232,15 +232,15 @@
+         // The engine has already checked the full lane sum of squares.
+         let (q, peak) = (stats.power, stats.peak);
+         let (prearm, observable) = (block.pre, block.observable);
+-        // Initially one history suffices. During verified shutdown only the
+-        // preview sees samples. When drive becomes possible again, continue
+-        // checking that trajectory and resume exposure from retained heat.
+-        let (candidate, mut exposure) = if block.delivery == Delivery::VerifiedOff {
+-            (h.preview.get_or_insert(h.power), None)
+-        } else if let Some(preview) = &mut h.preview {
+-            (preview, Some(&mut h.power))
+-        } else {
+-            (&mut h.power, None)
++        // A held candidate is not drive. With uncertain exposure allow charge
++        // only. Keep both incoming and intermediate threshold checks.
++        let candidate = h.preview.get_or_insert(h.power);
++        let exposure = &mut h.power;
++        let may_cool = match block.delivery {
++            Delivery::VerifiedOff => None,
++            Delivery::Held if observable => None,
++            Delivery::Held => Some(false),
++            Delivery::Unheld => Some(observable),
+         };
+         let mut checks = Checks {
+             rms: consecutive(
+@@ -260,7 +260,7 @@
+             };
+             checks.short = step.observe(
+                 &mut candidate.short,
+-                exposure.as_deref_mut().map(|p| &mut p.short),
++                (&mut exposure.short, self.short_step, may_cool),
+                 samples,
+                 q,
+                 observable,
+@@ -270,7 +270,7 @@
+         if let Some(limit) = self.long_limit {
+             checks.long = self.long_step.observe(
+                 &mut candidate.long,
+-                exposure.map(|p| &mut p.long),
++                (&mut exposure.long, self.long_step, may_cool),
+                 samples,
+                 q,
+                 observable,
+--- a/src/protection/recovery.rs
++++ b/src/protection/recovery.rs
+@@ -253,6 +253,49 @@
+ }
+
+ impl SignalEngine {
++    pub(crate) fn prepared_snapshot(&self) -> Snapshot {
++        let mut saved = self.snapshot();
++        saved.incident.members.reserve(self.incident.members.capacity());
++        saved
++    }
++
++    pub(crate) fn retain_floor(&mut self, saved: &Snapshot) {
++        for (h, old) in self.history.iter_mut().zip(&saved.loads) {
++            let p = &mut h.policy.power;
++            p.short = p.short.max(old.short.map_or(0., |x| x.value));
++            p.long = p.long.max(old.long.map_or(0., |x| x.value));
++        }
++    }
++
++    // Same fixed plan throughout this worker's lifetime. Refresh only dynamic fields.
++    pub(crate) fn refresh(&self, saved: &mut Snapshot) {
++        saved.boundary = self.boundary();
++        saved.observation = self.observation;
++        saved.incident.members.clear();
++        saved.incident.inherit(&self.incident);
++        for (load, h) in saved.loads.iter_mut().zip(&self.history) {
++            load.boundary = saved.boundary;
++            load.trips = h.trips;
++            if let Some(s) = &mut load.short {
++                s.value = h.policy.power.short;
++            }
++            if let Some(l) = &mut load.long {
++                l.value = h.policy.power.long;
++            }
++        }
++    }
++
++    // Consume a verified prefix once without decaying the saved estimates.
++    pub(crate) fn compensate(&mut self, interval: VerifiedOff) -> Result<(), CoolingError> {
++        if self.covered(interval)? < Duration::from_millis(50) {
++            return Err(CoolingError::InvalidInterval);
++        }
++        self.cooled_until = interval.start + Duration::from_millis(50);
++        self.sequence += 1;
++        self.observation.invalidate(self.observation.end);
++        Ok(())
++    }
++
+     /// Capture after the last completed assessment. Allocation is off-path.
+     pub fn snapshot(&self) -> Snapshot {
+         let boundary = self.boundary();
+--- a/src/protection/incident.rs
++++ b/src/protection/incident.rs
+@@ -280,6 +280,7 @@
+         };
+         if !self.latched && self.rank.is_none_or(|old| rank < old) {
+             incident.primary = Some(fault);
++            super::disposal::suspension::worker::trip(fault);
+             self.rank = Some(rank);
+         }
+         let mut latest = fault;
+--- a/src/protection/disposal.rs
++++ b/src/protection/disposal.rs
+@@ -39,6 +39,10 @@
+         json!({"kind":"short_power","targets":loads,"tau_s":0.005,"limit_dbfs":-20.0});
+     inventory["policies"]["l"] =
+         json!({"kind":"long_power","targets":loads,"tau_s":0.01,"limit_dbfs":-25.0});
++    if std::env::var_os("LONG_FIXTURE").is_some() {
++        inventory["policies"]["s"]["tau_s"] = json!(0.1);
++        inventory["policies"]["l"]["tau_s"] = json!(1.0);
++    }
+     let required = Requirements {
+         calibration: 1,
+         targets: serde_json::from_value(inventory).unwrap(),
