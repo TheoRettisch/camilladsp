@@ -1,6 +1,9 @@
 //! Supplied Watchdog commands and scripted outcomes. Not exposed by D's endpoint.
 use super::*;
 
+#[path = "recovery.rs"]
+mod supervised;
+
 pub(super) fn configure(scope: &mut Scope) -> Res<()> {
     scope.power = true;
     scope.write_id = std::env::var("D_WRITE").ok();
@@ -333,6 +336,12 @@ pub(super) fn command(
     a: &Value,
     files: Vec<File>,
 ) -> Res<()> {
+    if a["op"] == "recovery" {
+        return supervised::dispatch(socket, seq, now, w, a, files);
+    }
+    if supervised::active() && !matches!(a["op"].as_str(), Some("retain" | "custody")) {
+        return socket.reply(seq, "denied", json!({"reason":"supervised recovery"}), &[]);
+    }
     INJECT.set(a["inject"].as_str().unwrap_or("").into());
     SUPPRESS.set(a["suppress"] == true);
     if a["op"] == "retain" && files.is_empty() {

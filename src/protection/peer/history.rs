@@ -309,3 +309,11 @@ pub(super) fn restore(files: &[File], scope: &Scope, ticket: u64) -> Res<Record>
     }
     Ok(record)
 }
+
+impl Record {
+    // Bind the entire publication, including the incident journal and both page
+    // identities. This checksum is for correlation inside a pinned launch only.
+    pub fn identity(&self) -> Res<String> {
+        Ok(format!("{:016x}", checksum(&serde_json::to_vec(self)?)))
+    }
+}
