@@ -58,10 +58,14 @@ pub(super) fn run(w: &mut Worker) -> Res<()> {
     let mut bytes = [0; N * 16];
     let mut used = 0;
     let mut pcm = 0u64;
+    let mut music_ended = false;
     let mut deadline = window.stop_ns;
     loop {
         let wake = io.wait(deadline, &[], &["input"])?;
-        if wake.service_ns >= deadline {
+        if io.stopped() || wake.service_ns >= deadline {
+            if !io.stopped() && deadline < window.stop_ns {
+                io.failed_point(wake.service_ns, "capture_expired", deadline);
+            }
             w.hold();
             break;
         }
@@ -81,6 +85,43 @@ pub(super) fn run(w: &mut Worker) -> Res<()> {
                 i32::from_le_bytes(bytes[from..from + 4].try_into().unwrap())
             })
         });
+        // Inspect every received lane before mutation. The first quiet
+        // seed has no source coordinate. A retired music pair stays silent.
+        let mut present = [false; 2];
+        if let Some(plan) = io.plan() {
+            let first = w.through.saturating_sub(N as u64);
+            present = [frames[0][0] != 0, frames[0][2] != 0];
+            let mut valid = present[1] == (plan.combined && w.through > 0);
+            let joined = w.through > 0 && first >= plan.music_start;
+            if joined && !present[0] {
+                music_ended = true;
+            }
+            valid &= !present[0] || joined && !music_ended;
+            for (i, row) in frames.iter().enumerate() {
+                for (pair, &active) in present.iter().enumerate() {
+                    let expected = if active {
+                        let position = first + i as u64;
+                        n100_a::plan::marker(
+                            plan.seed,
+                            if pair == 0 {
+                                position.saturating_sub(plan.music_start)
+                            } else {
+                                position
+                            },
+                            pair == 1,
+                        )
+                    } else {
+                        [0, 0]
+                    };
+                    valid &= row[pair * 2..pair * 2 + 2] == expected;
+                }
+            }
+            if !valid {
+                w.fail(now_ns()?);
+                io.failed_point(available, "marker_mismatch", first);
+                break;
+            }
+        }
         let second = w.through == N as u64;
         let sum = frames.iter().flatten().map(|&v| i64::from(v)).sum::<i64>();
         io.point(
@@ -188,6 +229,17 @@ pub(super) fn run(w: &mut Worker) -> Res<()> {
                 0,
             ],
         );
+        if let Some(plan) = io.plan() {
+            let first = w.through.saturating_sub(2 * N as u64);
+            if present[0] {
+                io.prefix(false, converted, first, first - plan.music_start, N as u64);
+            }
+            if present[1] {
+                io.prefix(true, converted, first, first, N as u64);
+            }
+            io.span("guard", begin, guard);
+            io.span("conversion", guard, converted);
+        }
         deadline = (begin + 30_000_000).min(window.stop_ns);
         if second && withhold {
             // Omit PCM and optionally the conversion observation. Neither
