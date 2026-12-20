@@ -8,6 +8,7 @@ use camilladsp_schema::protection::{Instance, MAX_DESTINATIONS, Parameters, vali
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(carmilla_peer, derive(serde::Serialize, serde::Deserialize))]
 struct Id([u8; 32]);
 impl Id {
     fn new(s: &str) -> Res<Self> {
@@ -27,6 +28,7 @@ impl Id {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(carmilla_peer, derive(serde::Serialize, serde::Deserialize))]
 pub struct PolicyId(Id);
 
 impl PolicyId {
@@ -36,6 +38,7 @@ impl PolicyId {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(carmilla_peer, derive(serde::Serialize, serde::Deserialize))]
 pub struct DestinationId(Id);
 
 impl DestinationId {
@@ -70,10 +73,12 @@ pub struct Geometry {
 /// Identity of the calibrated output scales for this set of speakers.
 /// The caller must change it when any scale changes, even with identical lanes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(carmilla_peer, derive(serde::Serialize, serde::Deserialize))]
 pub struct CalibrationId(pub u64);
 
 /// Only power and LF changed version. Historical plans are for test replay.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(carmilla_peer, derive(serde::Serialize, serde::Deserialize))]
 pub enum Revision {
     Historical,
     Corrected,

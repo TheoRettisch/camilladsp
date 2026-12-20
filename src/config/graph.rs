@@ -121,6 +121,11 @@ impl Prepared {
         &self.plan
     }
 
+    #[cfg(carmilla_peer)]
+    pub(crate) fn into_plan(self) -> Plan {
+        self.plan
+    }
+
     #[cfg(test)]
     pub(crate) fn impulses(&self) -> &ImpulseCache {
         &self.binding.impulses

@@ -56,7 +56,7 @@ debug = []
 # flip the precision for everyone else in the build. It is a raw rustc cfg
 # instead, set with RUSTFLAGS="--cfg camillafloat_f32".
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(camillafloat_f32)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(camillafloat_f32)', 'cfg(carmilla_peer)'] }
 
 [[bin]]
 name = "camilladsp"

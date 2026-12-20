@@ -36,6 +36,8 @@ pub struct EnginePipeline {
     tx_pipeconf: crossbeam_channel::Sender<processing::PipelineConfig>,
     /// 4-way startup barrier (capture, playback, processing, supervisor).
     barrier: Arc<Barrier>,
+    #[cfg(carmilla_peer)]
+    proc_handle: thread::JoinHandle<()>,
     pb_handle: Box<thread::JoinHandle<()>>,
     cap_handle: Box<thread::JoinHandle<()>>,
     pb_ready: bool,
@@ -83,6 +85,8 @@ impl EnginePipeline {
         self.pb_handle.join().unwrap();
         trace!("Wait for capture thread to exit..");
         self.cap_handle.join().unwrap();
+        #[cfg(carmilla_peer)]
+        self.proc_handle.join().unwrap();
         crate::set_capture_state(&self.capture_status, ProcessingState::Inactive);
     }
 
@@ -138,6 +142,23 @@ pub fn start_pipeline(
     active_config: &config::Configuration,
     status_structs: &StatusStructs,
 ) -> (EnginePipeline, crossbeam_channel::Receiver<StatusMessage>) {
+    start_with_devices(
+        active_config,
+        status_structs,
+        || audiodevice::new_capture_device(active_config.devices.clone()),
+        || audiodevice::new_playback_device(active_config.devices.clone()),
+        #[cfg(carmilla_peer)]
+        ConvCoeffCache::new(),
+    )
+}
+
+pub(crate) fn start_with_devices(
+    active_config: &config::Configuration,
+    status_structs: &StatusStructs,
+    capture: impl FnOnce() -> Box<dyn audiodevice::CaptureDevice>,
+    playback: impl FnOnce() -> Box<dyn audiodevice::PlaybackDevice>,
+    #[cfg(carmilla_peer)] initial: ConvCoeffCache,
+) -> (EnginePipeline, crossbeam_channel::Receiver<StatusMessage>) {
     // Before any audio thread exists, so that none of them has to allocate.
     stash::prefill_for_config(active_config);
     let (tx_pb, rx_pb) = rt_channel::bounded(active_config.devices.queuelimit());
@@ -154,17 +175,21 @@ pub fn start_pipeline(
         .store(false, Ordering::Relaxed);
 
     // Processing thread
-    processing::run_processing(
+    let proc_handle = processing::run_processing(
         active_config.clone(),
         barrier.clone(),
         tx_pb,
         rx_cap,
         rx_pipeconf,
         status_structs.processing.clone(),
+        #[cfg(carmilla_peer)]
+        initial,
     );
+    #[cfg(not(carmilla_peer))]
+    drop(proc_handle);
 
     // Playback thread
-    let mut playback_dev = audiodevice::new_playback_device(active_config.devices.clone());
+    let mut playback_dev = playback();
     let pb_handle = playback_dev
         .start(
             rx_pb,
@@ -184,7 +209,7 @@ pub fn start_pipeline(
     }
 
     // Capture thread
-    let mut capture_dev = audiodevice::new_capture_device(active_config.devices.clone());
+    let mut capture_dev = capture();
     let cap_handle = capture_dev
         .start(
             tx_cap,
@@ -200,6 +225,8 @@ pub fn start_pipeline(
         tx_command_cap,
         tx_pipeconf,
         barrier,
+        #[cfg(carmilla_peer)]
+        proc_handle,
         pb_handle,
         cap_handle,
         pb_ready: false,

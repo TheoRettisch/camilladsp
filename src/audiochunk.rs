@@ -34,6 +34,8 @@ pub struct AudioChunk {
     pub sent: Instant,
     pub valid_frames: usize,
     pub waveforms: Vec<Vec<CamillaFloat>>,
+    #[cfg(carmilla_peer)]
+    pub(crate) main_gain: Option<crate::fader::FaderGain>,
 }
 
 /// Container for RMS and peak values of a chunk.
@@ -95,6 +97,8 @@ impl AudioChunk {
             sent: timestamp,
             valid_frames,
             waveforms,
+            #[cfg(carmilla_peer)]
+            main_gain: None,
         }
     }
 
@@ -115,6 +119,8 @@ impl AudioChunk {
             sent,
             valid_frames,
             waveforms,
+            #[cfg(carmilla_peer)]
+            main_gain: chunk.main_gain,
         }
     }
 

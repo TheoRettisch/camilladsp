@@ -2,6 +2,8 @@
 mod excursion;
 mod incident;
 mod lifted;
+#[cfg(all(test, carmilla_peer))]
+mod peer;
 mod plan;
 mod policy;
 mod recovery;
@@ -18,6 +20,7 @@ pub use tweeter_lf::Measurement;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(usize)]
+#[cfg_attr(carmilla_peer, derive(serde::Serialize, serde::Deserialize))]
 pub enum Reason {
     Peak = 1,
     Nonfinite = 2,
@@ -74,6 +77,7 @@ impl Reason {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(carmilla_peer, derive(serde::Serialize, serde::Deserialize))]
 struct EngineId(u64);
 
 impl EngineId {
@@ -89,18 +93,23 @@ impl EngineId {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(carmilla_peer, derive(serde::Serialize, serde::Deserialize))]
 pub struct PlanOrigin(pub u64);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(carmilla_peer, derive(serde::Serialize, serde::Deserialize))]
 pub struct FaultGeneration(pub u64);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(carmilla_peer, derive(serde::Serialize, serde::Deserialize))]
 pub struct ObservationAttempt(pub u64);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(carmilla_peer, derive(serde::Serialize, serde::Deserialize))]
 pub struct ObservationGeneration(pub u64);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(carmilla_peer, derive(serde::Serialize, serde::Deserialize))]
 pub struct ResetGeneration(pub u64);
 
 /// A latched trip belongs to one engine lifetime, including across edits
@@ -108,6 +117,7 @@ pub struct ResetGeneration(pub u64);
 /// identifies a session or authorizes a reset. Frame offsets are zero-based
 /// for instantaneous faults and exclusive ends for block policies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(carmilla_peer, derive(serde::Serialize, serde::Deserialize))]
 pub struct Fault {
     engine: EngineId,
     generation: FaultGeneration,
@@ -130,6 +140,7 @@ impl Fault {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(carmilla_peer, derive(serde::Serialize, serde::Deserialize))]
 pub enum Context {
     PreRelease,
     Normal,
@@ -137,6 +148,7 @@ pub enum Context {
 
 /// Visibility of the actual final candidate, independent of downstream hold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(carmilla_peer, derive(serde::Serialize, serde::Deserialize))]
 pub enum Main {
     Observable,
     Muted,
@@ -147,6 +159,7 @@ pub enum Main {
 /// Read-only snapshot of local evidence for one plan, context and attempt.
 /// Readiness never authorizes playback.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(carmilla_peer, derive(serde::Serialize, serde::Deserialize))]
 pub struct Observation {
     origin: PlanOrigin,
     context: Context,
@@ -278,6 +291,10 @@ enum Delivery {
     Unheld,
     Held,
     VerifiedOff,
+    #[cfg(carmilla_peer)]
+    Managed {
+        held: bool,
+    },
 }
 
 struct Block {
@@ -540,6 +557,10 @@ impl SignalEngine {
             );
             finite &= !stats.nonfinite;
             self.lanes[lane] = stats;
+            #[cfg(carmilla_peer)]
+            if lane == 11 {
+                peer::cut("scan");
+            }
         }
         if !complete {
             events.invalid(&mut self.coverage, Reason::Coverage, None, 0);
@@ -604,10 +625,14 @@ impl SignalEngine {
             if self.settling && current.healthy_frames() >= self.plan.model_frames {
                 self.settling = false;
             }
-            let masked = delivery != Delivery::Unheld
-                || events.inhibited()
-                || self.settling
-                || (pre && !current.ready());
+            let forward = match delivery {
+                Delivery::Unheld => true,
+                #[cfg(carmilla_peer)]
+                Delivery::Managed { held } => !held,
+                _ => false,
+            };
+            let masked =
+                !forward || events.inhibited() || self.settling || (pre && !current.ready());
             for (d, h) in self.plan.destinations.iter().zip(&mut self.history) {
                 if let Some(model) = d.model
                     && let Some(offset) = model.commit(&mut h.excursion, masked, block)

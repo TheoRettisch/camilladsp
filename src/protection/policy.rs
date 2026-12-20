@@ -11,7 +11,7 @@ pub(super) struct Power {
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct History {
     pub power: Power,
-    preview: Option<Power>,
+    pub(super) preview: Option<Power>,
     rms_frames: u64,
     tone_frames: u64,
     dc_frames: u64,
@@ -166,6 +166,13 @@ pub(super) struct PowerStep {
     pub decay: f64,
 }
 
+struct Exposure<'a> {
+    state: &'a mut f64,
+    step: PowerStep,
+    update: bool,
+    may_decay: bool,
+}
+
 impl PowerStep {
     fn update(self, state: &mut f64, power: f64, observable: bool) {
         if !observable && power <= *state {
@@ -187,21 +194,23 @@ impl PowerStep {
     fn observe(
         self,
         candidate: &mut f64,
-        mut exposure: Option<&mut f64>,
+        mut exposure: Option<Exposure<'_>>,
         samples: &[f64],
         mean: f64,
         observable: bool,
         limit: f64,
     ) -> Trace {
         // Attribution stays at the exclusive block end in both revisions.
-        let incoming = *candidate >= limit || exposure.as_deref().is_some_and(|x| *x >= limit);
+        let incoming = *candidate >= limit || exposure.as_ref().is_some_and(|e| *e.state >= limit);
         let mut trace = Trace::single(samples.len(), incoming);
         let mut advance = |power| {
             self.update(candidate, power, observable);
             let mut hit = *candidate >= limit;
-            if let Some(state) = exposure.as_deref_mut() {
-                self.update(state, power, observable);
-                hit |= *state >= limit;
+            if let Some(e) = &mut exposure {
+                if e.update {
+                    e.step.update(e.state, power, e.may_decay);
+                }
+                hit |= *e.state >= limit;
             }
             trace.observe(samples.len(), hit);
         };
@@ -232,15 +241,33 @@ impl Policy {
         // The engine has already checked the full lane sum of squares.
         let (q, peak) = (stats.power, stats.peak);
         let (prearm, observable) = (block.pre, block.observable);
-        // Initially one history suffices. During verified shutdown only the
-        // preview sees samples. When drive becomes possible again, continue
-        // checking that trajectory and resume exposure from retained heat.
-        let (candidate, mut exposure) = if block.delivery == Delivery::VerifiedOff {
-            (h.preview.get_or_insert(h.power), None)
-        } else if let Some(preview) = &mut h.preview {
-            (preview, Some(&mut h.power))
+        // A managed candidate can be assessed with accelerated short power.
+        // Speaker exposure uses normal constants, even on the opening block.
+        let short = if prearm {
+            self.prearm_step
         } else {
-            (&mut h.power, None)
+            self.short_step
+        };
+        let (candidate, mut exposure, retained_step, update, may_decay) = match block.delivery {
+            Delivery::VerifiedOff => (
+                h.preview.get_or_insert(h.power),
+                None,
+                self.short_step,
+                false,
+                false,
+            ),
+            #[cfg(carmilla_peer)]
+            Delivery::Managed { held } => (
+                h.preview.get_or_insert(h.power),
+                Some(&mut h.power),
+                self.short_step,
+                !held || !observable,
+                observable && !held,
+            ),
+            _ => match &mut h.preview {
+                Some(preview) => (preview, Some(&mut h.power), short, true, observable),
+                None => (&mut h.power, None, short, true, observable),
+            },
         };
         let mut checks = Checks {
             rms: consecutive(
@@ -253,14 +280,14 @@ impl Policy {
             ..Default::default()
         };
         if let Some(limit) = self.short_limit {
-            let step = if prearm {
-                self.prearm_step
-            } else {
-                self.short_step
-            };
-            checks.short = step.observe(
+            checks.short = short.observe(
                 &mut candidate.short,
-                exposure.as_deref_mut().map(|p| &mut p.short),
+                exposure.as_deref_mut().map(|p| Exposure {
+                    state: &mut p.short,
+                    step: retained_step,
+                    update,
+                    may_decay,
+                }),
                 samples,
                 q,
                 observable,
@@ -270,7 +297,12 @@ impl Policy {
         if let Some(limit) = self.long_limit {
             checks.long = self.long_step.observe(
                 &mut candidate.long,
-                exposure.map(|p| &mut p.long),
+                exposure.map(|p| Exposure {
+                    state: &mut p.long,
+                    step: self.long_step,
+                    update,
+                    may_decay,
+                }),
                 samples,
                 q,
                 observable,

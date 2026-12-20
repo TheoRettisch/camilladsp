@@ -62,6 +62,7 @@ pub fn run_processing(
     rx_cap: AudioReceiver,
     rx_pipeconf: crossbeam_channel::Receiver<PipelineConfig>,
     processing_params: Arc<ProcessingParameters>,
+    #[cfg(carmilla_peer)] initial: ConvCoeffCache,
 ) -> thread::JoinHandle<()> {
     thread::Builder::new()
         .name("processing".to_string())
@@ -73,6 +74,8 @@ pub fn run_processing(
                 rx_cap,
                 rx_pipeconf,
                 processing_params,
+                #[cfg(carmilla_peer)]
+                initial,
             );
         })
         .expect("can spawn processing thread")
@@ -85,6 +88,7 @@ fn processing(
     rx_cap: AudioReceiver,
     rx_pipeconf: crossbeam_channel::Receiver<PipelineConfig>,
     processing_params: Arc<ProcessingParameters>,
+    #[cfg(carmilla_peer)] initial: ConvCoeffCache,
 ) {
     let chunksize = conf_proc.devices.chunksize();
     let samplerate = conf_proc.devices.samplerate();
@@ -115,11 +119,13 @@ fn processing(
     // Later changes arrive with their coefficients already transformed, but
     // this first build happens before the barrier and before this thread is
     // promoted, so it can do its own reading.
+    #[cfg(not(carmilla_peer))]
+    let initial = ConvCoeffCache::new();
     let mut pipeline = pipeline::Pipeline::from_config(
         conf_proc,
         processing_params.clone(),
         processing_pool.clone(),
-        &mut ConvCoeffCache::new(),
+        &mut { initial },
     );
     debug!("build filters, waiting to start processing loop");
 

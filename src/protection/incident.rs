@@ -5,14 +5,18 @@ use super::{
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(carmilla_peer, derive(serde::Serialize, serde::Deserialize))]
 pub struct Violation {
     pub first: Fault,
     pub latest: Fault,
+    #[cfg(carmilla_peer)]
+    pub occurrences: u64,
 }
 
 /// Read by reference. An external owner can copy this off the audio path for
 /// exact comparison at reset. Never queue a reset here while awaiting cooling.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(carmilla_peer, derive(serde::Serialize, serde::Deserialize))]
 pub struct Incident {
     pub(super) engine: EngineId,
     pub(super) primary: Option<Fault>,
@@ -79,10 +83,19 @@ pub(super) struct Trace {
     pub first: Option<usize>,
     last: Option<bool>,
     latest_rise: Option<usize>,
+    #[cfg(carmilla_peer)]
+    rises: u64,
+    #[cfg(carmilla_peer)]
+    starts_high: bool,
 }
 
 impl Trace {
     pub fn observe(&mut self, offset: usize, hit: bool) {
+        #[cfg(carmilla_peer)]
+        if hit && self.last != Some(true) {
+            self.starts_high |= self.last.is_none();
+            self.rises += 1;
+        }
         if hit {
             self.first.get_or_insert(offset);
             if self.last == Some(false) {
@@ -100,12 +113,14 @@ impl Trace {
 }
 
 #[derive(Default, Clone, Copy, Debug)]
+#[cfg_attr(carmilla_peer, derive(serde::Serialize, serde::Deserialize))]
 pub(super) struct Slot {
     index: Option<usize>,
     active: bool,
 }
 
 #[derive(Default, Clone, Copy, Debug)]
+#[cfg_attr(carmilla_peer, derive(serde::Serialize, serde::Deserialize))]
 pub(super) struct LoadTrips {
     reasons: [Slot; Reason::ModelDomain as usize + 1],
     numeric: [Slot; 3],
@@ -240,6 +255,12 @@ impl<'a> Assessment<'a> {
     }
 
     fn record(&mut self, slot: &mut Slot, reason: Reason, trace: Trace, mut rank: Rank) {
+        #[cfg(carmilla_peer)]
+        let added = if self.observable {
+            trace.rises - u64::from(slot.active && trace.starts_high)
+        } else {
+            u64::from(!slot.active)
+        };
         let fresh = !slot.active || (self.observable && trace.latest_rise.is_some());
         if self.observable
             && let Some(last) = trace.last
@@ -275,6 +296,10 @@ impl<'a> Assessment<'a> {
             destination: rank.destination,
         };
         if !self.latched && self.rank.is_none_or(|old| rank < old) {
+            #[cfg(carmilla_peer)]
+            if self.rank.is_none() {
+                super::peer::detected(fault);
+            }
             incident.primary = Some(fault);
             self.rank = Some(rank);
         }
@@ -286,10 +311,18 @@ impl<'a> Assessment<'a> {
         }
         if let Some(i) = slot.index {
             incident.members[i].latest = latest;
+            #[cfg(carmilla_peer)]
+            if let Some(count) = incident.members[i].occurrences.checked_add(added) {
+                incident.members[i].occurrences = count;
+            } else {
+                incident.complete = false;
+            }
         } else if incident.members.len() < incident.members.capacity() {
             slot.index = Some(incident.members.len());
             incident.members.push(Violation {
                 first: fault,
+                #[cfg(carmilla_peer)]
+                occurrences: added,
                 latest,
             });
         } else {

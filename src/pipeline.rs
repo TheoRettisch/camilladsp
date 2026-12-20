@@ -646,6 +646,10 @@ impl Pipeline {
         let start = Instant::now();
         // Advance the faders once for the whole chunk, before any filter reads them.
         self.faders.prepare_chunk();
+        #[cfg(carmilla_peer)]
+        {
+            chunk.main_gain = Some(self.faders.levels().gain(0));
+        }
         self.volume.process_chunk(&mut chunk);
         for mut step in &mut self.steps {
             match &mut step {

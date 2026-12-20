@@ -9,6 +9,7 @@ use std::time::Duration;
 /// An exact completed prefix in this in-memory model, including intervening
 /// edits, interruptions and cooling. The external owner retains it independently.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(carmilla_peer, derive(serde::Serialize, serde::Deserialize))]
 pub struct Boundary {
     engine: EngineId,
     sequence: u64,
@@ -194,6 +195,7 @@ impl SignalEngine {
 
 /// A sealed in-memory publication, moved into a fresh binding off the audio
 /// path. This models one boot. It makes no claim about crash-safe publication.
+#[cfg_attr(carmilla_peer, derive(serde::Serialize, serde::Deserialize))]
 pub struct Snapshot {
     boundary: Boundary,
     observation: Observation,
@@ -205,12 +207,14 @@ pub struct Snapshot {
 }
 
 #[derive(Clone, Copy)]
+#[cfg_attr(carmilla_peer, derive(serde::Serialize, serde::Deserialize))]
 struct Estimate {
     tau: f64,
     limit: f64,
     value: f64,
 }
 
+#[cfg_attr(carmilla_peer, derive(serde::Serialize, serde::Deserialize))]
 pub(super) struct Load {
     boundary: Boundary,
     id: DestinationId,
@@ -371,5 +375,56 @@ impl Snapshot {
             }
         }
         Ok(next)
+    }
+}
+
+#[cfg(carmilla_peer)]
+impl SignalEngine {
+    // The managed worker never changes its plan in place. Keep strings, load
+    // order and enough space for every possible member out of the hot path.
+    pub(super) fn prepare_history(&self) -> Snapshot {
+        let mut saved = self.snapshot();
+        saved
+            .incident
+            .members
+            .reserve(self.incident.members.capacity());
+        saved
+    }
+
+    pub(super) fn refresh(&self, saved: &mut Snapshot) {
+        saved.boundary = self.boundary();
+        saved.observation = self.observation;
+        saved.incident.members.clear();
+        saved.incident.inherit(&self.incident);
+        for (load, h) in saved.loads.iter_mut().zip(&self.history) {
+            load.boundary = saved.boundary;
+            load.trips = h.trips;
+            if let Some(s) = &mut load.short {
+                s.value = h.policy.power.short;
+            }
+            if let Some(l) = &mut load.long {
+                l.value = h.policy.power.long;
+            }
+        }
+    }
+
+    // A denied candidate cannot have bought any cooling.
+    pub(super) fn retain_floor(&mut self, saved: &Snapshot) {
+        for (h, old) in self.history.iter_mut().zip(&saved.loads) {
+            let p = &mut h.policy.power;
+            p.short = p.short.max(old.short.map_or(0., |x| x.value));
+            p.long = p.long.max(old.long.map_or(0., |x| x.value));
+        }
+    }
+
+    pub(super) fn compensate(&mut self, interval: VerifiedOff) -> Result<(), CoolingError> {
+        let span = Duration::from_millis(50);
+        if self.covered(interval)? < span {
+            return Err(CoolingError::InvalidInterval);
+        }
+        self.cooled_until = interval.start + span;
+        self.sequence += 1;
+        self.observation.invalidate(self.observation.end);
+        Ok(())
     }
 }
