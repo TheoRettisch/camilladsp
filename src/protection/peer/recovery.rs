@@ -53,7 +53,14 @@ pub(super) fn dispatch(
 // the supplied possible backlog by one assessment.
 fn prior(w: &mut Worker, now: u64, a: &Value) -> Res<Value> {
     let n = w.assessment.words[5];
-    if n >= 8 || !w.custodian || w.history.record.scope.write_id.is_some() {
+    if n >= 8
+        || !w.custodian
+        || w.history.record.scope.write_id.is_some()
+        || w.history.record.normal_frames != n * N as u64
+        || w.through != w.history.record.normal_frames
+        || w.backlog != w.through
+        || a["buffered"] != (n < 7)
+    {
         return Err("prior window".into());
     }
     w.reserve(now, N as u64)?;
@@ -76,6 +83,9 @@ fn prior(w: &mut Worker, now: u64, a: &Value) -> Res<Value> {
     }
     w.through = w.engine.observation().end();
     w.history.record.normal_frames += N as u64;
+    if w.through != w.history.record.normal_frames {
+        return Err("non-contiguous normal exposure".into());
+    }
     if a["buffered"] == true {
         w.backlog += N as u64;
     }
@@ -118,7 +128,12 @@ fn loads(w: &Worker, old: &history::Record) -> Res<Value> {
             if expected.is_null() && item.is_null() {
                 continue;
             }
-            if expected.is_null() || ["tau", "limit"].iter().any(|&k| item[k] != expected[k]) {
+            if expected.is_null()
+                || ["tau", "limit"].iter().any(|&k| {
+                    item[k] != expected[k]
+                        || !item[k].as_f64().is_some_and(|x| x.is_finite() && x > 0.)
+                })
+            {
                 return Err("detector parameters".into());
             }
             let value = item["value"].as_f64().ok_or("missing estimate")?;
@@ -204,6 +219,19 @@ impl Exchange {
         if action == "inspect" {
             return self.receipt.clone().ok_or("no application".into());
         }
+        if action == "handover" {
+            let proof = self.eligible.as_ref().ok_or("no eligibility")?;
+            let old = retained(w, a, files)?;
+            if proof["history"] != a["history"]
+                || a["inhibited"] != true
+                || a["held_through_ns"] != now
+                || old.scope.nonce != w.history.record.scope.nonce
+            {
+                return Err("unbound handover".into());
+            }
+            return Ok(json!({"record":old.identity()?,"ticket":old.span.ticket,
+                "write_id":old.scope.write_id,"nonce":old.scope.nonce,"verified_ns":now}));
+        }
         if action == "successor" && w.custodian {
             let receipt = self.receipt.as_ref().ok_or("no installation")?;
             let fresh =
@@ -253,7 +281,8 @@ impl Exchange {
             "dispose" => {
                 let x = &a["exclude"];
                 let c = &a["teardown"];
-                if x["aliases_clear"] != true
+                if x["excluded"] != true
+                    || x["aliases_clear"] != true
                     || x["supervised"] != true
                     || c["hold"] != true
                     || c["transaction"] != "6"
@@ -296,7 +325,17 @@ impl Exchange {
             }
             "eligible" | "install" => {
                 let old = retained(w, a, files)?;
-                let interval = verified_off(&old, now, a).ok_or("thermal evidence")?;
+                // V2 verifies the contiguous exposure window and detector
+                // values from the publication on both reads, including in a
+                // fresh validator. Never take the v1 caller's attestations.
+                let ordered = old.normal_frames == 8 * N as u64
+                    && old.backlog.checked_add(N as u64) == Some(old.normal_frames)
+                    && old.normal_frames <= old.through;
+                let numerical = loads(w, &old)? == a["history"]["loads"];
+                if !ordered || !numerical || a["excluded"] != true {
+                    return Err("unverified exposure".into());
+                }
+                let interval = thermal_interval(&old, now, a).ok_or("thermal evidence")?;
                 let off = &a["off"];
                 if self.disposal.is_some()
                     || a["inhibited"] != true
@@ -305,8 +344,6 @@ impl Exchange {
                     || off["off_hi_ns"]
                         .as_u64()
                         .is_none_or(|t| t > off["last_drive_hi_ns"].as_u64().unwrap_or(0))
-                    || old.normal_frames > old.through
-                    || old.normal_frames < old.backlog + N as u64
                     || number(off, "off_lo_ns")? > number(off, "off_hi_ns")?
                 {
                     return Err("interrupted coverage".into());
@@ -317,7 +354,7 @@ impl Exchange {
                     .ok_or("bound")?;
                 let mut proof = json!({"version":2,"write_id":old.scope.write_id,"history":a["history"],
                     "off":off,"validator":a["session"],"error_ns":a["uncertainty_ns"],"uncertain_updates_ns":bound,
-                    "ordered":a["ordered"],"numerical":a["numerical"],"excluded":a["excluded"],"eligible":true});
+                    "ordered":ordered,"numerical":numerical,"excluded":a["excluded"],"eligible":true});
                 if action == "eligible" {
                     proof["checked_ns"] = json!(now);
                     self.eligible = Some(proof.clone());

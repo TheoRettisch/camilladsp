@@ -410,6 +410,13 @@ pub(super) fn command(
 // The two limits cover different sets. The last publication can include a
 // complete normal update for a candidate that was never authorized.
 fn verified_off(old: &history::Record, now: u64, a: &Value) -> Option<[u64; 2]> {
+    if a["ordered"] != true || a["numerical"] != true || a["unresolved"] != false {
+        return None;
+    }
+    thermal_interval(old, now, a)
+}
+
+fn thermal_interval(old: &history::Record, now: u64, a: &Value) -> Option<[u64; 2]> {
     let off = &a["off"];
     let rate = old.scope.rate as u64;
     let start = off["verified_from_ns"].as_u64()?;
@@ -429,10 +436,7 @@ fn verified_off(old: &history::Record, now: u64, a: &Value) -> Option<[u64; 2]> 
         && old.backlog <= 41 * rate / 1000
         && old.normal_frames >= old.backlog
         && updates <= 50_000_000
-        && a["ordered"] == true
-        && a["numerical"] == true
         && a["transaction_old"] == 6
-        && a["destination_old"] == 14
-        && a["unresolved"] == false)
+        && a["destination_old"] == 14)
         .then_some([start, end])
 }
