@@ -919,3 +919,161 @@ PipeWire, debug with secure WebSocket, f32, threaded rejection and generated Web
 All applicable runs excluded `graph_installation_rechecks_transport_and_the_retired_prefix`
 because it opens the ALSA null PCM. Strict OpenSpec and diff checks passed. No live or
 non-host verification.
+
+## Checkpoint completeness after owner suspension
+
+20 December 2026 · [Assignment](../../../../CamillaWatchdog/openspec/deferred/native-protection-integration-planning/phase-1/owner-suspension/dsp.md)
+· [Speaker power history](../../../../CamillaWatchdog/openspec/changes/native-integration-decisions.md#speaker-power-history)
+· [Incomplete assessment](../../../../CamillaWatchdog/openspec/changes/native-integration-decisions.md#incomplete-dsp-assessment)
+· [Decision rows](phase-1-b/capture/suspension.ndjson.xz) · [Input hashes](phase-1-b/suspension.sha256)
+
+### Central return
+
+**The existing mechanisms cannot tell a complete checkpoint from a stale one before the fence
+report. A covering token in each published record can, except in one interval that must stay held.**
+At 44,100 and 48,000 Hz a survivor holding the sealed retirement checkpoint, the reap and the live
+reports held every death before the fence report, including clean ones. No probe assessment follows
+that report. A processing-thread owner could still assess between closure and join, so this upper
+end is unexercised. Accepting that checkpoint after reap, or the latest intact record without a
+token, accepted stale history after a later private trip, a higher heat estimate and a newer cooling
+result. With the first-heartbeat reservation word and a covering token in the same retained region,
+the survivor restored history after every death before a reservation or after its publication. It
+held every death between them. Between reservation and covering publication a healthy pause, a heat
+update and a trip leave the same readable state. Treat that interval as an incomplete assessment.
+While any process maps the region, the reading is provisional. No timing, allocation-free
+publication or production owner was shown. Keep WP1 and DSP 2.6 blocked. No production approval,
+protocol or gate change.
+
+### Input and drift
+
+Review started at clean `a5aa111`, with no source or Cargo change since the disposal pin
+`88992a5`. Backend moved from `09d721b` to `a5a1098`. Its pinned files still match. Watchdog
+moved from `8a9d272` to `2eb1f23` with working edits. The decision register changed from
+`e66934c4…` at reading to `09dd9423…`. Its only DSP-relevant change is a new remaining-work row
+that restates this question. The decisions used here did not change. The
+[disposal replay](phase-1-b/disposal.sh) reproduced all 62 rows byte for byte. This includes the
+32 original Backend observations, `stale-death`, the detached, `stall` and `pool-stall` worker
+controls and the retired diagnostic rings.
+
+### What the comparison exercised
+
+The [probe](phase-1-b/suspension.rs) is a child module of the unchanged disposal probe. It runs
+the same 4 → 24 standard ALSA graph on memory devices under the same assumptions at both rates.
+The [driver](phase-1-b/suspension.py) uses the `manager`, control, `cleared`, prefix17 trace.
+The trip sample, heat stimulus, `VerifiedOff` cooling proof, keys, construction authorization and
+every stop, kill and resume are scripted. The injected cooling proof earns no credit outside this
+comparison. The private owner publishes into a memfd the survivor creates and keeps:
+
+- Word at offset 0. Binding in the high 16 bits, sequence in the low 48. Reserve and finish are
+  copied from the first-heartbeat gate. Assessment and cooling reserve before changing the engine.
+- Two alternating seqlock slots. Each carries a publication number, the covering reservation token,
+  the survivor's key, the veto and a serialized snapshot.
+- On same-process construction the owner unmaps the old region before storing the next binding
+  in a new one. A ticket from the old binding then fails to finish.
+
+The survivor takes the newest even, parseable slot with its own key. The record is complete only if
+its token equals the latest reservation in the same binding. A successor binding with no reservation
+and no record defers to a sealed, complete predecessor. Everything else holds. Only complete and
+interrupted occurred. Missing, foreign-binding, conflicting and exhausted states and an unsealed
+predecessor hold by rule alone. The reading becomes final only when `F_SEAL_WRITE` succeeds. Linux
+refuses it with `EBUSY` while any process, including a stopped one, keeps a writable shared mapping.
+It succeeded after reap or unmapping. Engine IDs restart at 1 in each process, so only the binding
+and key identify history.
+
+Each cut stops the whole DSP with `SIGSTOP`. Private state goes to an observer channel used only
+for scoring. The survivor reads regions, seals, wait status and task list. The DSP is then killed
+and reaped or resumed. A fresh process restores only the token the survivor chose, under HOLD.
+Both rates gave the same result in all 30 trials. The middle columns group what the survivor
+reads after death. Equal letters mean the same readable state. A torn slot is ignored by rule.
+
+| Death after | Reads | Candidate | Strict today | Latest record, no token |
+|---|---|---|---|---|
+| Publication, before the next reservation, trip or heat | a | clean restore | held, no fence | current |
+| Reservation, before any update | b | held, no change | held | current |
+| Trip or heat update | b | held | held | **stale** |
+| Half of the next slot, trip or heat | c | held, torn slot ignored | held | **stale** |
+| Covering publication through receipt, trip | d | trip restored, held | held, then rejects | current |
+| Covering publication, heat, cooling or successor | – | clean restore | held | current |
+| Cooling update, before publication | – | held | held | **stale** |
+| Interrupt, before republication | e | clean restore | held | current |
+| Rotation or install, before a successor record | f | clean restore from predecessor | held | current |
+| Successor qualification update | – | held | held | **stale** |
+
+Class `e` also matches a cooperative Stop without a newer assessment. Strict today accepts only
+after a fence report and rejects a stale checkpoint. With a successor it keeps no record and holds.
+Accepting the sealed retirement checkpoint without a fence report was stale from the update through
+the closure cuts. For the heat update that record under-reported tweeter heat. Stale cooling and
+successor records were stricter than private heat. The unchanged restore accepted every stale record
+offered to it, because its expected boundary comes from the same snapshot. The survivor's word check
+denied them first.
+
+- Clean restores kept every power bit pattern, recorded member and veto. Qualification needed
+  88,320 / 96,000 new frames. The first baseline matched exact decay over 256 frames. No
+  process gap earned cooling. Denied cases restored nothing.
+- Interruption kept heat and trips but advanced the boundary. The record lagged until
+  republication.
+- While stopped, all reserved but unpublished cuts read as interrupted and the rest as complete.
+  None of these readings was final. After an earlier stop read complete, a resumed trip update
+  and kill turned the final reading into interrupted. Resumed runs ended complete with a
+  receipt matching the original binding's record.
+- After rotation the predecessor sealed while the process still lived. The successor stayed busy.
+- A cooperative receipt matched the same record as a kill. Either reading became final only after
+  exit or kill and reap.
+
+| Engine change | Reserved | Effect on retained history |
+|---|---|---|
+| `process`, `cool` | yes | Heat, trips and cooling. Exercised. |
+| `preview` | in the gate | Not exercised. |
+| `interrupt`, `install_after_retirement` | no | Heat and trips unchanged. Exercised. |
+| `begin`, `bind_recovery` | no | Inspection: observation, incident validity and recovery binding. |
+| `reset` | no | Inspection: clears trips. A lagging record stays stricter. |
+| `replace` | no | Inspection: heat and trips unchanged. A changed revision fails at restore. |
+
+### Recommendation and remaining work
+
+Speaker power history B needs coverage through the last completed assessment. A seal, a reap and
+the one-shot checkpoint cannot establish it before the fence report. Publishing every assessment
+alone cannot either. The reservation proposed for first activation can, if each record carries
+the token it covers and both live in the same retained region. At `a5aa111` there is no shared
+publication, word or production owner. Only the device-free preview owns `SignalEngine`. The
+change is small only relative to decision B and the first-heartbeat proposal. Per-chunk
+`snapshot()` and JSON allocate. The DSP writes both word and record. The token shows
+interruption, not DSP misbehavior or omitted reservation.
+
+The core change cannot be bounded exactly without a production owner. By inspection it needs
+one serialized owner thread that reserves, assesses and publishes with a fixed layout. Capture,
+playback, Rayon workers and the status and spectrum rings must not access the region. If the
+owner stalls before reserving, the record covers the latest reservation. Inside an assessment it
+leaves an uncovered reservation and the survivor holds. A stall elsewhere in a live process
+leaves the region mapped and the reading provisional. The files the disposal patch touches,
+`engine_pipeline.rs`, `processing.rs` and `config/graph.rs`, are a lower bound.
+
+**Narrowest owner decision.** Potentially unreported trip C excludes a per-assessment in-progress
+marker solely to recover a private result. First activation requires that no assessment is in
+progress at final authorization. The hidden-trip direction investigates a DSP-owned restriction
+before assessment. Decide whether the same reservation may be required for history
+completeness. Also decide whether an interrupted reservation stays blocked as missing history or
+may use a validated conservative rule for that one assessment. Until then hold it under the
+incomplete-assessment rules. Keep the fresh process and external disposal.
+
+The first unproved step is allocation-free, bounded publication from the actual owner with
+worker-level suspension. A stopped worker in a live process still leaves the region busy. Still
+unproved: timing, `preview`, `reset` and `replace` cuts, cross-boot custody and independent
+coverage. No production or threaded ALSA change.
+
+From the DSP root with the same tools as the disposal replay, run the
+[replay](phase-1-b/suspension.sh). It builds the probe in a fresh export, runs strict Clippy and
+compares all 60 rows. Group what the survivor reads:
+
+~~~bash
+p=openspec/changes/rebuild-protection-integration/phase-1-b
+bash "$p/disposal.sh"
+bash "$p/suspension.sh"
+xz -dc "$p/capture/suspension.ndjson.xz" | python3 -c '
+import collections, json, sys
+groups = collections.defaultdict(list)
+for row in map(json.loads, sys.stdin):
+    groups[row["rate_hz"], row["candidate"]["visible"][:8]].append(row["trial"])
+for key, trials in sorted(groups.items()):
+    print(*key, *trials)'
+~~~

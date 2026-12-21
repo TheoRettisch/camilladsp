@@ -1,0 +1,10 @@
+d314f19364b54a446e8da4f4c438ef14b23c580339de8de98142fc766fceeff0  ../CarmillaBackend/docs/b-p1a-integrated/events.jsonl.gz
+e84e62e2b3dbd7b0db6c0424ec41a523fafc6dd72197133eac6eb5ebcd45541a  ../CarmillaBackend/docs/b-p1a-integrated/observations.jsonl
+81aacd53134246b8a179eb74d50a8e9bd12886780d13493bec4596bfd8598ecd  openspec/changes/rebuild-protection-integration/phase-1-b/originals.tar.xz
+28764e39beeba8fd9186b564bff10db5e3d3c36039de2a473edca7faf09c3201  openspec/changes/rebuild-protection-integration/phase-1-b/disposal.patch
+07d4c871a631b40a5086f424aff1a12c2b382f8ac5da2f562ebcc085c99a0eb0  openspec/changes/rebuild-protection-integration/phase-1-b/disposal.py
+31b9998dda935889a498c6c50373124ee0f1ebce65bf770dc46371d7ea3d47e7  openspec/changes/rebuild-protection-integration/phase-1-b/disposal.rs
+973c532446eefa9311886de17728b6521719f00f909f4a454b02603388f2dd52  openspec/changes/rebuild-protection-integration/phase-1-b/suspension.py
+9f42f9fa192fc90049a31f31d285eda0ebb7529e7588c194dfd2934a61478431  openspec/changes/rebuild-protection-integration/phase-1-b/suspension.rs
+c040499d8552b9b2d252f1c9b4b6be3172b9a6f4b0bed0c15395686ea5797abc  openspec/changes/rebuild-protection-integration/phase-1-b/suspension.sh
+c6609eba7551cc7ea4958975145edc7c5ae9f35c89078b89f21c760e1bc576c2  openspec/changes/rebuild-protection-integration/phase-1-b/capture/suspension.ndjson.xz
