@@ -27,12 +27,13 @@ no executable playback mode or independent runtime reset authority.
 
 The engine SHALL preserve peak, finite and numeric coverage, sustained RMS, short and long power, crest/tone, frozen, signed DC, tweeter LF and destination-specific excursion behavior. At equivalent inputs it SHALL retain thresholds, windows, persistence, deterministic precedence, decisive frame, polarity and policy, destination and lane attribution. Changing an algorithm or threshold SHALL require separate review and versioning.
 
-Integration SHALL use corrected power and tweeter LF.
+Integration SHALL use v3 short and long power and v2 tweeter LF.
 
 #### Scenario: Integration selects the reviewed fixes
 - **WHEN** a plan enables short power, long power or tweeter LF
-- **THEN** it uses `94de654` sample-wise maxima including incoming heat, terminal carry and
-  averaged complete LF windows, with `8142520` available for historical replay only
+- **THEN** it checks incoming values and sample-wise maxima on separate candidate and speaker
+  power histories, carries both terminal values and averages complete LF windows
+- **AND** v1 (`8142520`) and v2 (`94de654`) power remain available for historical replay only
 
 #### Scenario: Equivalent candidate replay
 - **WHEN** reference and rebuilt engines use the same algorithm versions and receive equivalent initial histories, plan, geometry, observation context, forwarding decisions and complete samples

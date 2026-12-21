@@ -124,9 +124,21 @@ impl SignalEngine {
         );
         for (d, h) in self.plan.destinations.iter().zip(&mut self.history) {
             let power = h.policy.power;
+            let candidate = match self.plan.revision {
+                Revision::SeparatePower => h.policy.preview.unwrap_or(power),
+                Revision::Historical | Revision::Corrected => power,
+            };
             for (reason, value, limit) in [
-                (Reason::ShortPower, power.short, d.policy.short_limit),
-                (Reason::LongPower, power.long, d.policy.long_limit),
+                (
+                    Reason::ShortPower,
+                    power.short.max(candidate.short),
+                    d.policy.short_limit,
+                ),
+                (
+                    Reason::LongPower,
+                    power.long.max(candidate.long),
+                    d.policy.long_limit,
+                ),
             ] {
                 if limit.is_some_and(|limit| value >= limit) {
                     events.targeted(d, &mut h.trips, reason, Trace::single(0, true));
@@ -349,7 +361,8 @@ impl Snapshot {
 
     fn install(self, plan: Plan, expected: Boundary, engine: EngineId) -> crate::Res<SignalEngine> {
         self.validate(&plan, expected)?;
-        let mut next = SignalEngine::with_id(plan, self.observation.context, engine);
+        let context = self.observation.restart_context(plan.revision);
+        let mut next = SignalEngine::with_id(plan, context, engine);
         next.sequence = expected.sequence;
         next.incident.inherit(&self.incident);
         next.cooled_until = self.boundary.credited_end;
@@ -358,7 +371,7 @@ impl Snapshot {
             required_frames: next.plan.required_frames,
             ..self.observation
         };
-        next.begin(self.observation.context);
+        next.begin(context);
         for load in self.loads {
             let i = next
                 .plan
@@ -405,15 +418,6 @@ impl SignalEngine {
             if let Some(l) = &mut load.long {
                 l.value = h.policy.power.long;
             }
-        }
-    }
-
-    // A denied candidate cannot have bought any cooling.
-    pub(super) fn retain_floor(&mut self, saved: &Snapshot) {
-        for (h, old) in self.history.iter_mut().zip(&saved.loads) {
-            let p = &mut h.policy.power;
-            p.short = p.short.max(old.short.map_or(0., |x| x.value));
-            p.long = p.long.max(old.long.map_or(0., |x| x.value));
         }
     }
 

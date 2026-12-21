@@ -408,12 +408,20 @@ impl Worker {
                 &mut block.waveforms,
                 valid,
                 main,
-                Delivery::Managed { held: !send },
+                if send {
+                    Delivery::Unheld
+                } else {
+                    Delivery::Held
+                },
             )
         };
         let now = autonomous::clock(now);
         self.measured = [now, 0, 0, 0];
-        let stale = stale || now >= s.deadline;
+        let stale = stale
+            || now >= s.deadline
+            || (send
+                && (now >= self.lease
+                    || matches!(self.gate, Gate::Pending { until, .. } if now >= until)));
         let after = self.engine.observation();
         r.decision = Some(after);
         if result != Output::Discard && self.engine.incident.complete() {
@@ -445,8 +453,8 @@ impl Worker {
                 self.gate = Gate::Open;
             }
         } else {
-            if send {
-                self.engine.retain_floor(&r.saved);
+            if result == Output::Candidate {
+                self.engine.reject_drive();
             }
             if !healthy || matches!(self.gate, Gate::Pending { .. }) || send {
                 self.hold()
@@ -466,20 +474,25 @@ impl Worker {
             if inject("padding") {
                 block.valid_frames = 0
             }
-            if !self.covered(now) || !self.sink.convert(block) || !self.covered(now) {
-                self.fail(now);
-                return Ok(false);
-            }
-            if inject("preempt") {
-                self.hold();
-                return Ok(false);
-            }
-            let Some(backlog) = self
+            let converted = self.covered(now) && self.sink.convert(block) && self.covered(now);
+            let preempted = converted && inject("preempt");
+            let backlog = self
                 .backlog
                 .checked_add(N as u64)
-                .filter(|&n| n <= 41 * self.history.record.scope.rate as u64 / 1000)
-            else {
-                self.fail(now);
+                .filter(|&n| n <= 41 * self.history.record.scope.rate as u64 / 1000);
+            let Some(backlog) = backlog.filter(|_| converted && !preempted) else {
+                if preempted {
+                    self.hold();
+                } else {
+                    self.fail(now);
+                }
+                // The provisional signal was published before conversion.
+                // Fence it and publish the held boundary on a fresh ticket.
+                self.engine.reject_drive();
+                if self.history.covered() {
+                    self.reserve(now, 0)?;
+                    self.publish(now, false)?;
+                }
                 return Ok(false);
             };
             self.sink.authorize(self.history.record.span);

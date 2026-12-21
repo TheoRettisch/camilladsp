@@ -76,12 +76,13 @@ pub struct Geometry {
 #[cfg_attr(carmilla_peer, derive(serde::Serialize, serde::Deserialize))]
 pub struct CalibrationId(pub u64);
 
-/// Only power and LF changed version. Historical plans are for test replay.
+/// Only power and LF changed version. Earlier plans are for test replay.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(carmilla_peer, derive(serde::Serialize, serde::Deserialize))]
 pub enum Revision {
     Historical,
     Corrected,
+    SeparatePower,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -235,7 +236,7 @@ impl Plan {
         geometry: Geometry,
         calibration: CalibrationId,
     ) -> Res<Self> {
-        Self::compile_revision(parameters, geometry, calibration, Revision::Corrected)
+        Self::compile_revision(parameters, geometry, calibration, Revision::SeparatePower)
     }
 
     pub(super) fn compile_revision(
@@ -346,12 +347,10 @@ impl Compiler {
                 .map_err(|err| format!("policy '{name}' at destination '{id}', {err}"))?;
             let policy = PolicyId(Id::new(name)?);
             dest.policies[reason.policy_slot()] = policy;
-            let version = match reason {
-                Reason::ShortPower | Reason::LongPower | Reason::TweeterLf
-                    if self.revision == Revision::Corrected =>
-                {
-                    2
-                }
+            let version = match (reason, self.revision) {
+                (Reason::ShortPower | Reason::LongPower, Revision::SeparatePower) => 3,
+                (Reason::ShortPower | Reason::LongPower, Revision::Corrected)
+                | (Reason::TweeterLf, Revision::Corrected | Revision::SeparatePower) => 2,
                 _ => 1,
             };
             let block = self.geometry.block as u64;

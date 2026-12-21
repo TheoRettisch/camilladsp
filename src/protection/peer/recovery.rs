@@ -72,11 +72,11 @@ fn prior(w: &mut Worker, now: u64, a: &Value) -> Res<Value> {
         .as_mut()
         .ok_or("no worker")?
         .candidate(&stimulus(a)?)?;
-    let result = w.engine.assess(
+    let result = w.engine.process(
         &mut block.waveforms,
         block.valid_frames,
         Main::Observable,
-        Delivery::Managed { held: false },
+        false,
     );
     if result == Output::Discard || w.engine.fault().is_some() || !clear() {
         return Err("prior assessment".into());

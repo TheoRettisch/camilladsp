@@ -22,6 +22,27 @@ The conditional completion of one earlier Loopback write grants no DSP output au
 [Migration](migration.md), companion agreement and qualification remain open. DSP 2.6 and
 Watchdog WP1 remain blocked.
 
+## Power history v3
+
+`Plan::compile` selects `SeparatePower` for current graphs. Short and long power report v3,
+tweeter LF retains v2 and the other detector versions are unchanged. This supersedes the
+[original selection](design.md#3-preserve-the-detector-algorithms-at-the-effective-geometry)
+for power. Keep `Historical` and `Corrected` for the [v1 and v2 replays](standalone.md#detector-comparison).
+
+Hold through the baseline and full observation window. The opening candidate still uses
+pre-release checks, including short τ/2.5 and the strict raw veto. Only a successful OPEN
+starts NORMAL on the next candidate. Both speaker estimates use normal time constants.
+Observable HOLD advances detection without changing exposure. Uncertain drive can only add
+heat. A rejected opening keeps at least the incoming exposure. Apply verified off time once,
+without qualification credit.
+
+Keep both histories across continuous edits. After interruption, exact reset or inhibited
+replacement, seed the next candidate from retained speaker power and requalify under HOLD.
+Reconcile plan and history revisions under inhibition. A v1 or v2 power record cannot establish
+v3 exposure. Reject the edit or keep the retired run inhibited. See the
+[v3 results](../fix-pre-release-power-history-v3/verification.md) separately from the
+[original rate-switch results](standalone.md#recovery-reconciliation).
+
 ## Historical standalone assignment
 
 The [recovery follow-up](/home/ozie/carmilla/CamillaWatchdog/openspec/deferred/native-protection-integration-planning/phase-1/dsp-recovery-reconciliation.md)

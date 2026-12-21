@@ -1,6 +1,6 @@
 //! Fixed-size sample statistics and audio-time policy, owned by the guard.
 
-use super::{Block, Delivery, Reason, Stats, incident::Trace, lifted};
+use super::{Block, Delivery, Reason, Revision, Stats, incident::Trace, lifted};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Power {
@@ -169,8 +169,6 @@ pub(super) struct PowerStep {
 struct Exposure<'a> {
     state: &'a mut f64,
     step: PowerStep,
-    update: bool,
-    may_decay: bool,
 }
 
 impl PowerStep {
@@ -197,22 +195,32 @@ impl PowerStep {
         mut exposure: Option<Exposure<'_>>,
         samples: &[f64],
         mean: f64,
-        observable: bool,
+        block: &Block,
         limit: f64,
     ) -> Trace {
-        // Attribution stays at the exclusive block end in both revisions.
-        let incoming = *candidate >= limit || exposure.as_ref().is_some_and(|e| *e.state >= limit);
-        let mut trace = Trace::single(samples.len(), incoming);
-        let mut advance = |power| {
-            self.update(candidate, power, observable);
-            let mut hit = *candidate >= limit;
-            if let Some(e) = &mut exposure {
-                if e.update {
-                    e.step.update(e.state, power, e.may_decay);
-                }
-                hit |= *e.state >= limit;
+        // V1/V2 replay charged held samples at the candidate time constant.
+        let replay = block.revision != Revision::SeparatePower;
+        let update = match block.delivery {
+            Delivery::VerifiedOff => false,
+            Delivery::Held => replay || !block.observable,
+            Delivery::Unheld => true,
+        };
+        let mut trace = Trace::default();
+        let mut check = |candidate: f64, exposure: &Option<Exposure<'_>>| {
+            let speaker = exposure.as_ref().is_some_and(|e| *e.state >= limit);
+            if replay {
+                trace.observe(samples.len(), candidate >= limit || speaker);
+            } else {
+                trace.observe_pair(samples.len(), candidate >= limit, speaker);
             }
-            trace.observe(samples.len(), hit);
+        };
+        check(*candidate, &exposure);
+        let mut advance = |power| {
+            self.update(candidate, power, block.observable);
+            if update && let Some(e) = &mut exposure {
+                e.step.update(e.state, power, block.observable);
+            }
+            check(*candidate, &exposure);
         };
         if self.per_block {
             advance(mean);
@@ -240,34 +248,28 @@ impl Policy {
     pub fn assess(&self, h: &mut History, samples: &[f64], stats: &Stats, block: &Block) -> Checks {
         // The engine has already checked the full lane sum of squares.
         let (q, peak) = (stats.power, stats.peak);
-        let (prearm, observable) = (block.pre, block.observable);
-        // A managed candidate can be assessed with accelerated short power.
+        // Candidate assessment can use accelerated short power.
         // Speaker exposure uses normal constants, even on the opening block.
-        let short = if prearm {
+        let short = if block.pre {
             self.prearm_step
         } else {
             self.short_step
         };
-        let (candidate, mut exposure, retained_step, update, may_decay) = match block.delivery {
-            Delivery::VerifiedOff => (
-                h.preview.get_or_insert(h.power),
-                None,
-                self.short_step,
-                false,
-                false,
-            ),
-            #[cfg(carmilla_peer)]
-            Delivery::Managed { held } => (
+        // Earlier revisions shared one estimate (including cooling) until
+        // a verified-off preview first split the two trajectories.
+        let (candidate, mut exposure, retained_step) = if block.revision == Revision::SeparatePower
+        {
+            (
                 h.preview.get_or_insert(h.power),
                 Some(&mut h.power),
                 self.short_step,
-                !held || !observable,
-                observable && !held,
-            ),
-            _ => match &mut h.preview {
-                Some(preview) => (preview, Some(&mut h.power), short, true, observable),
-                None => (&mut h.power, None, short, true, observable),
-            },
+            )
+        } else if block.delivery == Delivery::VerifiedOff {
+            (h.preview.get_or_insert(h.power), None, short)
+        } else if let Some(preview) = &mut h.preview {
+            (preview, Some(&mut h.power), short)
+        } else {
+            (&mut h.power, None, short)
         };
         let mut checks = Checks {
             rms: consecutive(
@@ -276,7 +278,7 @@ impl Policy {
                 self.rms_limit.is_some_and(|limit| q >= limit),
                 self.rms_frames,
             ),
-            veto: prearm && self.short_limit.is_some_and(|limit| q > limit),
+            veto: block.pre && self.short_limit.is_some_and(|limit| q > limit),
             ..Default::default()
         };
         if let Some(limit) = self.short_limit {
@@ -285,12 +287,10 @@ impl Policy {
                 exposure.as_deref_mut().map(|p| Exposure {
                     state: &mut p.short,
                     step: retained_step,
-                    update,
-                    may_decay,
                 }),
                 samples,
                 q,
-                observable,
+                block,
                 limit,
             );
         }
@@ -300,12 +300,10 @@ impl Policy {
                 exposure.map(|p| Exposure {
                     state: &mut p.long,
                     step: self.long_step,
-                    update,
-                    may_decay,
                 }),
                 samples,
                 q,
-                observable,
+                block,
                 limit,
             );
         }
@@ -362,13 +360,15 @@ mod tests {
         peak: f64,
         power: f64,
         pre: bool,
+        revision: Revision,
     ) -> Checks {
         let block = Block {
             frames: samples.len(),
             complete: true,
             pre,
             observable: true,
-            delivery: Delivery::Held,
+            delivery: Delivery::Unheld,
+            revision,
         };
         policy.assess(
             h,
@@ -389,9 +389,16 @@ mod tests {
             block: 127,
             lanes: 6,
         };
-        for version in [Revision::Historical, Revision::Corrected] {
+        for (version, power, lf) in [
+            (Revision::Historical, 1, 1),
+            (Revision::Corrected, 2, 2),
+            (Revision::SeparatePower, 3, 2),
+        ] {
             let plan = Plan::compile_revision(
                 with_policies(json!({
+                    "p":{"kind":"peak","targets":["tw_l"],"limit_dbfs":0.0},
+                    "lf":{"kind":"tweeter_lf","targets":["tw_l"],"expected_highpass_hz":3000.0,
+                          "limit_dbfs":-20.0,"energy_blocks":4,"hold_blocks":2},
                     "s":{"kind":"short_power","targets":["tw_l"],"limit_dbfs":-10.0,"tau_s":0.1},
                     "l":{"kind":"long_power","targets":["tw_l"],"limit_dbfs":-20.0,"tau_s":10.0}
                 })),
@@ -401,15 +408,26 @@ mod tests {
             )
             .unwrap();
             assert_eq!(plan.required_frames(), 152 * 127);
+            let target = |kind| plan.targets().iter().find(|t| t.kind == kind).unwrap();
+            assert_eq!(target("peak").version, 1);
+            assert_eq!(target("tweeter_lf").version, lf);
+            assert_eq!(target("short_power").version, power);
+            assert_eq!(target("long_power").version, power);
+            assert_eq!(target("short_power").frames, 19200);
+            assert_eq!(target("long_power").frames, 0);
             let mut p = plan.destinations[4].policy;
             for pre in [true, false] {
                 let mut h = History::default();
                 for _ in 0..100 {
-                    assess(&p, &mut h, &[0.1; 127], 0.1, 0.01, pre);
+                    assess(&p, &mut h, &[0.1; 127], 0.1, 0.01, pre, version);
                 }
                 let dt = 12700.0 / 96000.0_f64;
                 let tau = if pre { 0.04 } else { 0.1 };
-                assert!((h.power.short - 0.01 * (1.0 - (-dt / tau).exp())).abs() < 1e-14);
+                let preview = h.preview.unwrap_or(h.power);
+                assert!((preview.short - 0.01 * (1.0 - (-dt / tau).exp())).abs() < 1e-14);
+                let retained_tau = if power == 3 { 0.1 } else { tau };
+                assert!((h.power.short - 0.01 * (1.0 - (-dt / retained_tau).exp())).abs() < 1e-14);
+                assert_eq!(preview.long, h.power.long);
                 assert!((h.power.long - 0.01 * (1.0 - (-dt / 10.0).exp())).abs() < 1e-14);
             }
             // A fixed point trips inclusively while the raw veto stays strict.
@@ -421,7 +439,7 @@ mod tests {
                 },
                 ..Default::default()
             };
-            let a = assess(&p, &mut h, &[0.25; 127], 0.25, 0.0625, true);
+            let a = assess(&p, &mut h, &[0.25; 127], 0.25, 0.0625, true, version);
             assert_eq!(a.short.first, Some(127));
             assert!(!a.veto);
         }
@@ -458,7 +476,15 @@ mod tests {
                     },
                     ..Default::default()
                 };
-                let a = assess(&policy, &mut h, &samples, 0.9, 0.81 / 256.0, true);
+                let a = assess(
+                    &policy,
+                    &mut h,
+                    &samples,
+                    0.9,
+                    0.81 / 256.0,
+                    true,
+                    p.revision(),
+                );
                 assert_eq!(a.long.first, (delta < 0.0).then_some(256));
                 assert!((h.power.long - end).abs() < 1e-14);
             }
@@ -498,11 +524,10 @@ mod tests {
                 vec![0.4]
             } {
                 a[0].fill(x);
-                assert_eq!(
-                    e.process(&mut a, 256, Main::Muted, false),
-                    Output::Candidate
-                );
+                assert_eq!(e.process(&mut a, 256, Main::Muted, false), Output::Silence);
+                assert!(e.fault().is_none());
             }
+            a[0].fill(if frozen { 0.3 } else { 0.4 });
             assert_eq!(e.process(&mut a, 256, Main::Muted, false), Output::Silence);
             assert_eq!(e.fault().unwrap().reason, kind);
         }

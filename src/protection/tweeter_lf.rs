@@ -281,7 +281,7 @@ impl TweeterLf {
                 };
                 window.consecutive == hold
             }
-            Revision::Corrected => margin
+            Revision::Corrected | Revision::SeparatePower => margin
                 .and_then(|m| window.margins.push(m, hold))
                 .is_some_and(|sum| sum >= 0.0),
         };
@@ -512,11 +512,15 @@ pub(super) mod tests {
             if b == 2 {
                 e.interrupt();
             }
-            for (i, x) in a[0].iter_mut().enumerate() {
-                *x = 0.1 * (TAU * 1500.0 * i as f64 / 48000.0).sin();
+            // A quiet middle block breaks consecutive hits. The average of
+            // the three complete windows still exceeds the wide load's limit.
+            if b != 3 {
+                for (i, x) in a[0].iter_mut().enumerate() {
+                    *x = 0.14 * (TAU * 1500.0 * i as f64 / 48000.0).sin();
+                }
             }
             assert_eq!(e.process(&mut a, 256, Main::Opening, true), Output::Silence);
-            assert!(e.observation().veto());
+            assert_eq!(e.observation().veto(), b != 3);
             assert_eq!(e.fault().is_some(), b == 4);
         }
         let t = e.fault().unwrap();

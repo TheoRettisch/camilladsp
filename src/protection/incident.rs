@@ -81,7 +81,7 @@ impl Incident {
 #[derive(Default, Debug)]
 pub(super) struct Trace {
     pub first: Option<usize>,
-    last: Option<bool>,
+    last: Option<(bool, bool)>,
     latest_rise: Option<usize>,
     #[cfg(carmilla_peer)]
     rises: u64,
@@ -91,18 +91,29 @@ pub(super) struct Trace {
 
 impl Trace {
     pub fn observe(&mut self, offset: usize, hit: bool) {
-        #[cfg(carmilla_peer)]
-        if hit && self.last != Some(true) {
-            self.starts_high |= self.last.is_none();
-            self.rises += 1;
-        }
-        if hit {
+        self.observe_pair(offset, hit, false);
+    }
+
+    // Either trajectory can cross while the other stays high. Simultaneous
+    // rises still describe one occurrence for this detector and destination.
+    pub fn observe_pair(&mut self, offset: usize, candidate: bool, speaker: bool) {
+        if candidate || speaker {
             self.first.get_or_insert(offset);
-            if self.last == Some(false) {
-                self.latest_rise = Some(offset);
+            if self
+                .last
+                .is_none_or(|(c, s)| (candidate && !c) || (speaker && !s))
+            {
+                if self.last.is_some() {
+                    self.latest_rise = Some(offset);
+                }
+                #[cfg(carmilla_peer)]
+                {
+                    self.starts_high |= self.last.is_none();
+                    self.rises += 1;
+                }
             }
         }
-        self.last = Some(hit);
+        self.last = Some((candidate, speaker));
     }
 
     pub fn single(offset: usize, hit: bool) -> Self {
@@ -263,9 +274,9 @@ impl<'a> Assessment<'a> {
         };
         let fresh = !slot.active || (self.observable && trace.latest_rise.is_some());
         if self.observable
-            && let Some(last) = trace.last
+            && let Some((candidate, speaker)) = trace.last
         {
-            slot.active = last;
+            slot.active = candidate || speaker;
         } else if trace.first.is_some() {
             slot.active = true;
         }

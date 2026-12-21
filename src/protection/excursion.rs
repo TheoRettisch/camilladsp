@@ -379,9 +379,16 @@ impl Model {
                 }
             }
         } else {
-            history.forwarded = history.preview;
+            // Keep the previous state until conversion and authorization
+            // settle. The next assessment overwrites the scratch trajectory.
+            std::mem::swap(&mut history.forwarded, &mut history.preview);
         }
         None
+    }
+
+    pub(super) fn reject(&self, history: &mut History, block: usize) -> Option<usize> {
+        std::mem::swap(&mut history.forwarded, &mut history.preview);
+        self.commit(history, true, block)
     }
 }
 
@@ -490,7 +497,7 @@ pub(super) mod tests {
         // Compare a ramping 80 Hz candidate and the actual forwarded sequence
         // separately, including the first forwarded block and a return to hold.
         let mut actual = Reference::default();
-        for i in 0..754 {
+        for i in 0..755 {
             if i == 752 {
                 // Both trajectories are live and differ after two forwarded blocks.
                 let mut edited = e.plan().parameters().clone();
@@ -509,7 +516,7 @@ pub(super) mod tests {
                 *x = 0.99 * (n / 48000.0).min(1.0) * (std::f64::consts::TAU * n / 600.0).cos();
                 expected.step(10.0 * *x);
             }
-            let pass = (750..753).contains(&i);
+            let pass = i >= 750 && i != 753;
             let output = e.process(&mut a, 128, Main::Observable, i == 753);
             assert_eq!(
                 output,
@@ -519,6 +526,11 @@ pub(super) mod tests {
                     Output::Silence
                 }
             );
+            if i == 754 {
+                // Rejection replaces only the forwarded trajectory with zeros.
+                assert!(e.reject_candidate(e.boundary()));
+                a[4].fill(0.0);
+            }
             for &x in &a[4] {
                 actual.step(10.0 * x);
             }
@@ -527,12 +539,13 @@ pub(super) mod tests {
             assert!((history.forwarded.s[2] * 1000.0 - actual.z[0]).abs() < 1e-7);
         }
         e.interrupt();
-        for i in 0..=750 {
+        for i in 0..=751 {
             a[4].fill(0.01);
             let output = e.process(&mut a, 128, Main::Observable, false);
+            assert_eq!(e.observation().ready(), i == 750);
             assert_eq!(
                 output,
-                if i == 750 {
+                if i == 751 {
                     Output::Candidate
                 } else {
                     Output::Silence

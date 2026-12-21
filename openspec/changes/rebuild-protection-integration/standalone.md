@@ -177,9 +177,16 @@ a signature baseline. Signed DC reserves an extra alignment window.
 Supply complete planar binary64 blocks, valid frame count, actual Main visibility and a caller
 hold decision to `process`. A malformed block returns `Discard`. Other blocks return unchanged
 `Candidate` or all-lane `Silence`. Detector state advances from the candidate even while held or
-latched. Excursion commits the selected output. The caller reports any missing span through
-`interrupt`. No observation clears an external hold or changes context. A new attempt starts
-without credit. Read the resulting interval through the accessors on `Observation`.
+latched. Readiness never clears an external hold. Hold through the full pre-release window.
+The opening block still uses pre-release checks. Returning `Candidate` selects `Normal` for
+the following block.
+
+If the whole candidate is rejected before submission, call `reject_candidate` with the
+`boundary` taken immediately after `process`, before advancing the engine. Discard the signal.
+Rejection preserves exposure increases, cancels any decay and commits containment zeros to
+forwarded excursion history. Report any missing span through `interrupt`. Rejection, interruption,
+reset and inhibited replacement restart `PreRelease` without credit. Read the resulting interval
+through the accessors on `Observation`.
 
 Use `replace` only with uninterrupted candidate and forwarded streams. An identical plan is a
 no-op. A compatible edit starts a new observation attempt and retains the detector histories,
@@ -289,8 +296,9 @@ All 66 matched within their revision. There is no cross-version equivalence clai
 
 **First differences and selection.** Keep `Historical` (`8142520`) for replay only.
 [D03](/home/ozie/carmilla/CamillaWatchdog/openspec/changes/native-integration-decisions.md#camilladsp-detector-versions)
-selects `Corrected` (`94de654`) for both powers and LF in the public compiler. Other detector
-versions and all thresholds are unchanged.
+originally selected `Corrected` (`94de654`) for both powers and LF. The
+[current compiler](START-HERE.md#power-history-v3) selects v3 for power and keeps v2 for LF.
+Other detector versions and all thresholds are unchanged.
 
 - The smallest pulse in the reviewed cold 5 ms, −20 dBFS, 0.9 FS example is three samples.
   Move [+0.9, −0.9, +0.9] between offsets 0 and 253, leaving the other 253 samples zero.

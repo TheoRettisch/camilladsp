@@ -1,4 +1,5 @@
 # Unreleased
+- Separate pre-release detection from retained speaker exposure in power detector v3.
 - Check file and WebSocket graph submissions against independent protection requirements.
 - Reject overflowing extra sample counts when overriding the sample rate.
 
