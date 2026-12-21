@@ -1,0 +1,154 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -357,7 +357,7 @@
+     // mutex.
+     target_volume: [AtomicU32; Self::NUM_FADERS],
+     current_volume: [AtomicU32; Self::NUM_FADERS],
+-    mute: [AtomicBool; Self::NUM_FADERS],
++    mute: [AtomicU64; Self::NUM_FADERS],
+     processing_load: AtomicU32,
+     resampler_load: AtomicU32,
+     pause_count: AtomicU64,
+@@ -391,13 +391,7 @@
+                 AtomicU32::new(initial_volumes[3].to_bits()),
+                 AtomicU32::new(initial_volumes[4].to_bits()),
+             ],
+-            mute: [
+-                AtomicBool::new(initial_mutes[0]),
+-                AtomicBool::new(initial_mutes[1]),
+-                AtomicBool::new(initial_mutes[2]),
+-                AtomicBool::new(initial_mutes[3]),
+-                AtomicBool::new(initial_mutes[4]),
+-            ],
++            mute: initial_mutes.map(|m| AtomicU64::new(u64::from(m))),
+             processing_load: AtomicU32::new(0.0f32.to_bits()),
+             resampler_load: AtomicU32::new(0.0f32.to_bits()),
+             pause_count: AtomicU64::new(0),
+@@ -469,17 +463,26 @@
+
+     /// Return the mute state for `fader`.
+     pub fn is_mute(&self, fader: usize) -> bool {
+-        self.mute[fader].load(Ordering::Relaxed)
++        self.mute[fader].load(Ordering::Relaxed) & 1 != 0
+     }
+
+     /// Set the mute state for `fader`.
+     pub fn set_mute(&self, fader: usize, mute: bool) {
+-        self.mute[fader].store(mute, Ordering::Relaxed)
++        // One modification order for the requested bit and all transitions.
++        // Even = unmuted. Exhaustion is terminal and muted.
++        let _ = self.mute[fader].fetch_update(Ordering::Relaxed, Ordering::Relaxed, |old| {
++            (old & 1 != u64::from(mute)).then(|| old.saturating_add(1))
++        });
+     }
+
+     /// Toggle the mute state for `fader`; returns the previous state.
+     pub fn toggle_mute(&self, fader: usize) -> bool {
+-        self.mute[fader].fetch_xor(true, Ordering::Relaxed)
++        let old = self.mute[fader]
++            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |old| {
++                old.checked_add(1)
++            })
++            .unwrap_or_else(|old| old);
++        old & 1 != 0
+     }
+
+     /// Return a snapshot of target volumes (dB) for all faders.
+@@ -495,13 +498,12 @@
+
+     /// Return a snapshot of mute states for all faders.
+     pub fn mutes(&self) -> [bool; Self::NUM_FADERS] {
+-        [
+-            self.mute[0].load(Ordering::Relaxed),
+-            self.mute[1].load(Ordering::Relaxed),
+-            self.mute[2].load(Ordering::Relaxed),
+-            self.mute[3].load(Ordering::Relaxed),
+-            self.mute[4].load(Ordering::Relaxed),
+-        ]
++        std::array::from_fn(|i| self.is_mute(i))
++    }
++
++    #[cfg(carmilla_peer)]
++    fn main_word(&self) -> u64 {
++        self.mute[0].load(Ordering::Relaxed)
+     }
+
+     /// Store the pipeline processing load as a percentage (100 % = one chunk duration).
+--- a/src/protection/peer.rs
++++ b/src/protection/peer.rs
+@@ -107,7 +107,7 @@
+     sink: pcm::Sink,
+     custodian: bool,
+     backlog: u64,
+-    was_muted: bool,
++    main_word: u64,
+     through: u64,
+     lease: u64,
+     saved_incident: Option<Incident>,
+@@ -190,7 +190,7 @@
+             sink: pcm::Sink::new(),
+             custodian: false,
+             backlog: 0,
+-            was_muted: false,
++            main_word: 0,
+             through,
+             lease: 0,
+             saved_incident: None,
+@@ -281,6 +281,10 @@
+         let r = &self.history.record;
+         let s = r.span;
+         self.gate == Gate::Open
++            && self
++                .pipeline
++                .as_ref()
++                .is_some_and(|p| p.params.main_word() == self.main_word)
+             && self.custodian
+             && r.signal
+             && !r.veto
+@@ -329,8 +333,12 @@
+     fn process(&mut self, now: u64, frames: &Frames, preview: Option<[u64; 2]>) -> Res<bool> {
+         self.service(now)?;
+         let pipeline = self.pipeline.as_mut().ok_or("retired")?;
++        // This peer sends exactly one chunk and joins its result. The fader
++        // read is ordered between these loads. Never infer a queued gain this way.
++        let before = pipeline.params.main_word();
+         let mut block = pipeline.candidate(frames)?;
+-        let muted = pipeline.params.is_mute(0);
++        let after_word = pipeline.params.main_word();
++        let muted = before & 1 != 0;
+         let (gain, main) = match block.main_gain {
+             Some(FaderGain::Constant(v)) if v.is_finite() && (0.0..=1.0).contains(&v) => (
+                 [1, v.to_bits(), 0],
+@@ -347,7 +355,7 @@
+                     [2, start_db.to_bits() as u64, end_db.to_bits() as u64],
+                     if muted {
+                         Main::Muted
+-                    } else if self.was_muted || end_db > start_db {
++                    } else if self.main_word & 1 != 0 || end_db > start_db {
+                         Main::Opening
+                     } else {
+                         Main::Observable
+@@ -356,10 +364,19 @@
+             }
+             _ => return Err("unverified gain".into()),
+         };
+-        if !muted && self.was_muted {
+-            self.hold()
+-        }
+-        self.was_muted = muted;
++        // Every odd -> even transition advances the clear count, even
++        // if another setter already restored the bit. Keep assessing.
++        let interrupted = after_word >> 1 != self.main_word >> 1;
++        self.main_word = after_word;
++        let main = if before != after_word || after_word == u64::MAX {
++            self.hold();
++            Main::Unknown
++        } else if interrupted {
++            self.hold();
++            if muted { Main::Muted } else { Main::Opening }
++        } else {
++            main
++        };
+         // Observer only. No path from this copy into assessment or conversion.
+         for (dst, sample) in self.audit.iter_mut().zip(block.waveforms.iter().flatten()) {
+             *dst = sample.to_bits();
