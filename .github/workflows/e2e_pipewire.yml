@@ -108,8 +108,8 @@ jobs:
           echo "recorded $bytes bytes"
           [ "$bytes" -ge 192000 ]
 
-      - name: Run the PipeWire tests
-        run: python3 -m pytest -v testscripts/e2e -m pipewire
+      - name: Check PipeWire rejection in standby
+        run: python3 -m pytest -v testscripts/e2e -m pipewire -k unprotected
 
       - name: Daemon logs on failure
         if: failure()

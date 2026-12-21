@@ -6,6 +6,7 @@ use std::fs::File;
 #[cfg(feature = "secure-websocket")]
 use std::io::Read;
 use std::net::TcpStream;
+#[cfg(feature = "secure-websocket")]
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tungstenite::Message;
@@ -19,7 +20,7 @@ use super::{LocalData, ServerData as SharedData};
 use crate::ProcessingState;
 use crate::Res;
 use crate::config::{
-    admission::{Command, Controller, View},
+    admission::{Base, Command, Controller},
     graph::Graph,
 };
 use crate::utils::decibels::linear_to_db_inplace;
@@ -37,7 +38,7 @@ pub(crate) fn submit_config<E: Display>(
     parsed: Result<Graph, E>,
     path: Option<&str>,
     controller: &Controller,
-    base: Arc<View>,
+    base: Base,
 ) -> WsResult {
     let graph = match parsed {
         Ok(graph) => graph,

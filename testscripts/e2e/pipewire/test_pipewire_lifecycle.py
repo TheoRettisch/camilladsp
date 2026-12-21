@@ -51,6 +51,19 @@ def late_node():
         destroy_node(LATE_NODE)
 
 
+def test_unprotected_graph_is_rejected_before_creating_nodes(start_cdsp, pw_config):
+    cdsp = start_cdsp(config=None, extra_args=["--wait"], wait_for_running=False)
+    with open(pw_config()) as config:
+        text = config.read()
+    cdsp.send("ValidateConfig", text)
+    reply = cdsp.send_raw("SetConfig", text)
+    assert reply["result"] == "ConfigValidationError"
+    assert "Missing trusted protection requirements" in reply["message"]
+    assert cdsp.send("GetState") == "Inactive"
+    assert node_props(CAPTURE_NODE) is None
+    assert node_props(PLAYBACK_NODE) is None
+
+
 def test_the_nodes_carry_the_configured_properties(start_cdsp, pw_config, feeder):
     """The name, description and group from the config, on nodes of the right class."""
     feeder()

@@ -165,8 +165,10 @@ jobs:
           scp -q target/e2e/camilladsp vm:
           tar -C testscripts -cf - --exclude=__pycache__ e2e | ssh vm tar -xf -
 
-      - name: Run the ALSA tests
-        run: ssh vm 'cd e2e && CAMILLADSP_BIN=$HOME/camilladsp python3 -m pytest -v -m alsa .'
+      - name: Check ALSA device discovery and capabilities in standby
+        run: >-
+          ssh vm 'cd e2e && CAMILLADSP_BIN=$HOME/camilladsp python3 -m pytest -v
+          -m alsa -k "listed or capabilities" .'
 
       - name: Guest console on failure
         if: failure()

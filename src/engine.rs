@@ -461,7 +461,12 @@ pub fn run_with_requirements(
                     }
                 }
             }
-            Ok(Command::Stop) => owner.stop(&shared_configs),
+            Ok(Command::Stop(reply)) => {
+                owner.stop(&shared_configs);
+                if let Some(reply) = reply {
+                    let _ = reply.try_send(());
+                }
+            }
             Ok(Command::Exit) | Err(_) => return EXIT_OK,
         }
     }

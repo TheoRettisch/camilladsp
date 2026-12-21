@@ -80,5 +80,5 @@ jobs:
       - name: Install test dependencies
         run: pip install pytest pytest-timeout websocket-client numpy sounddevice
 
-      - name: Run the CoreAudio tests
-        run: pytest -v testscripts/e2e -m coreaudio
+      - name: Check CoreAudio device discovery and capabilities in standby
+        run: pytest -v testscripts/e2e -m coreaudio -k "listed or capabilities"

@@ -1970,7 +1970,7 @@ pub(crate) mod tests {
     fn graph_installation_rechecks_transport_and_the_retired_prefix() {
         use crate::config::{
             AlsaSampleFormat,
-            admission::{self, Negotiated},
+            admission::{self, Base, Negotiated},
             graph::{Prepared, Requirements, Retirement, State},
         };
         use std::sync::Arc;
@@ -1987,7 +1987,7 @@ pub(crate) mod tests {
             controller.prepare(
                 serde_json::from_value(doc.clone()).unwrap(),
                 None,
-                controller.view(),
+                controller.replacement(),
             )
         };
         let negotiated = |next: &Prepared, rate| Negotiated {
@@ -1999,7 +1999,7 @@ pub(crate) mod tests {
             buffer: 1024,
             direct_hw: true,
         };
-        let ack = |next: &Prepared, ()| Ok(next.id());
+        let ack = |next: &Prepared, _: Option<()>| Ok(next.id());
         let (ordinary, mut managed) = graph_documents(48000);
         managed["devices"]["playback"]["device"] = json!("null");
         managed["devices"]["playback"]["format"] = json!("S24_3_LE");
@@ -2018,11 +2018,22 @@ pub(crate) mod tests {
             .unwrap_err();
         assert!(error.to_string().contains("direct hardware PCM"), "{error}");
         assert!(shared.active.lock().is_none());
-        let stale = prepare(&managed).unwrap();
         let initial = prepare(&managed).unwrap();
-        let first = initial.prepared.id();
+        let replacement = prepare(&managed).unwrap();
+        let first = replacement.prepared.id();
         let r48 = |next: &Prepared| Ok((negotiated(next, 48000), ()));
         owner.configure(initial, &shared, None, r48, ack).unwrap();
+        let base = controller.view();
+        let stale = controller
+            .prepare(
+                base.active.as_deref().unwrap().clone(),
+                None,
+                Base::Edit(base),
+            )
+            .unwrap();
+        owner
+            .configure(replacement, &shared, None, r48, ack)
+            .unwrap();
         let run = owner.installed();
         assert_eq!(run.id(), first);
         let mut samples = vec![vec![0.0; 256]; 24];
@@ -2045,7 +2056,7 @@ pub(crate) mod tests {
                 .contains("Stale")
         );
         let err = owner
-            .configure(prepare(&managed).unwrap(), &shared, None, r48, |_, ()| {
+            .configure(prepare(&managed).unwrap(), &shared, None, r48, |_, _| {
                 Ok(first)
             })
             .unwrap_err();
@@ -2094,12 +2105,13 @@ pub(crate) mod tests {
         assert_ne!(second, first);
         assert_eq!(run.plan().geometry().rate, 44100);
         let before_stop = run.boundary();
+        let pending = prepare(&managed).unwrap();
         owner.stop(&shared);
         assert!(shared.active.lock().is_none());
         let previous = controller.view().previous.clone().unwrap();
         let recovery = || {
             controller
-                .prepare((*previous).clone(), None, controller.view())
+                .prepare((*previous).clone(), None, controller.replacement())
                 .unwrap()
         };
         let err = owner
@@ -2107,6 +2119,10 @@ pub(crate) mod tests {
             .unwrap_err();
         assert!(err.to_string().contains("final assessment"));
         let stopped = owner.installed().boundary();
+        let err = owner
+            .configure(pending, &shared, retired(second, stopped), r44, ack)
+            .unwrap_err();
+        assert!(err.to_string().contains("Stale"));
         let err = owner
             .configure(recovery(), &shared, retired(second, stopped), r48, ack)
             .unwrap_err();
@@ -2479,6 +2495,7 @@ pub(crate) mod tests {
         let mut run = Preview::prepare(graph, None, CALIBRATION, &required).unwrap();
         let mut samples = vec![vec![0.0; 256]; 24];
         let mut observe = |run: &mut Preview| {
+            run.detector().begin(Context::Normal);
             for _ in 0..2 {
                 assert_eq!(
                     run.detector()
@@ -2498,6 +2515,17 @@ pub(crate) mod tests {
             None,
         )
         .unwrap();
+        assert_eq!(run.detector().observation().context(), Context::PreRelease);
+        assert_eq!(run.detector().observation().baseline_end(), None);
+        observe(&mut run);
+        run.set_value(
+            "/protection/parameters/policies/peak/limit_dbfs",
+            json!(-2.0),
+            CALIBRATION,
+            None,
+        )
+        .unwrap();
+        assert_eq!(run.detector().observation().context(), Context::PreRelease);
         assert_eq!(run.detector().observation().baseline_end(), None);
         observe(&mut run);
         let ready = run.detector().observation();

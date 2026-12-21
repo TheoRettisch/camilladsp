@@ -1,5 +1,8 @@
 # End-to-end tests
 
+The commands below describe the full upstream suites. Carmilla rejects their unguarded playback
+graphs. See [Testing](../../docs/testing.md#end-to-end-tests) for the checks run in this fork.
+
 These tests drive the real `camilladsp` binary: each one starts it as a child process with a
 config, controls it over the websocket, and shuts it down again. Nothing is mocked.
 

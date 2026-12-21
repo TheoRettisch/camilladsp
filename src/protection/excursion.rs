@@ -542,6 +542,17 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn full_precision_json_preserves_the_sealed_model() {
+        let mut m = pack();
+        // This change in compliance affects only two of the reference words.
+        m["si"]["cms_m_per_n"] = json!(0.0009999999999998923);
+        m["coefficient_words"][2] = json!("3fe2d799b330b7c3");
+        m["coefficient_words"][5] = json!("c0087eae35bf554a");
+        let parsed: Pack = serde_json::from_str(&m.to_string()).unwrap();
+        Model::compile(&parsed, "sub_a", 48000, 256).unwrap();
+    }
+
+    #[test]
     fn wrong_words_role_rate_and_insufficient_settling_are_rejected() {
         for (path, value) in [
             ("/settle_blocks", json!(1)),

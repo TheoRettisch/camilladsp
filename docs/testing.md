@@ -8,6 +8,11 @@ cargo test
 ```
 
 ## End-to-end tests
+The full suites below are kept for upstream comparisons. Their playback graphs lack the managed
+guard required by Carmilla. While managed installation is unavailable, the fork's workflows run
+standby, device discovery, capability and rejection checks. See
+[`e2e_software.yml`](../.github/workflows/e2e_software.yml) for the software test selections.
+
 A pytest suite drives the real binary.
 Each test starts `camilladsp` as a child process with a config, controls it over the websocket,
 and shuts it down again.
@@ -59,8 +64,7 @@ Each backend suite in `testscripts/e2e` can only run on its own platform:
 ALSA and PipeWire on Linux, CoreAudio on macOS, and WASAPI and ASIO on Windows.
 Running everything locally would therefore take several computers.
 
-The GitHub Actions workflows of the repository run all of it on GitHub's runners,
-including the setup of the sound devices each backend suite needs.
+The GitHub Actions workflows set up the sound devices needed by the selected backend tests.
 Each end-to-end workflow only runs when the change touches its backend or the shared code.
 
 The workflows run in a fork too, so they can be used before a pull request is opened.

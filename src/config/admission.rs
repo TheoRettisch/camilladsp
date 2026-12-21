@@ -11,6 +11,22 @@ use std::sync::Arc;
 pub(crate) struct View {
     pub active: Option<Arc<Graph>>,
     pub previous: Option<Arc<Graph>>,
+    // Full replacements survive intervening installs, but never a Stop.
+    since_stop: Arc<()>,
+}
+
+pub(crate) enum Base {
+    Replacement(Arc<()>),
+    Edit(Arc<View>),
+}
+
+impl Base {
+    fn matches(&self, current: &Arc<View>) -> bool {
+        match self {
+            Self::Replacement(token) => Arc::ptr_eq(token, &current.since_stop),
+            Self::Edit(view) => Arc::ptr_eq(view, current),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -26,12 +42,12 @@ pub(crate) enum Controller {
 
 pub(crate) enum Command {
     Configure(Box<Change>),
-    Stop,
+    Stop(Option<Sender<()>>),
     Exit,
 }
 
 pub(crate) struct Change {
-    base: Arc<View>,
+    base: Base,
     pub prepared: Prepared,
     pub reply: Option<Sender<Result<(), String>>>,
 }
@@ -54,9 +70,26 @@ impl Controller {
         }
     }
 
-    pub fn prepare(&self, graph: Graph, path: Option<&str>, base: Arc<View>) -> Res<Change> {
+    /// Validate without submitting a change or opening a device.
+    pub fn validate(&self, mut graph: Graph) -> Res<Arc<Graph>> {
+        if let Self::Managed {
+            requirements: Some(required),
+            ..
+        } = self
+        {
+            return Ok(Prepared::prepare(graph, None, required)?.into_document());
+        }
+        graph.validate(None)?;
+        Ok(Arc::new(graph))
+    }
+
+    pub fn replacement(&self) -> Base {
+        Base::Replacement(self.view().since_stop.clone())
+    }
+
+    pub fn prepare(&self, graph: Graph, path: Option<&str>, base: Base) -> Res<Change> {
         let required = self.requirements()?;
-        if !Arc::ptr_eq(&self.view(), &base) {
+        if !base.matches(&self.view()) {
             return Err("Stale configuration change".into());
         }
         Ok(Change {
@@ -68,8 +101,17 @@ impl Controller {
 
     pub fn file(&self, path: &str) -> Res<Change> {
         self.requirements()?;
-        let base = self.view();
+        let base = self.replacement();
         self.prepare(graph::read_graph(path)?, Some(path), base)
+    }
+
+    pub fn stop(&self) -> Result<(), TrySendError<()>> {
+        if let Self::Unbound(_) = self {
+            return self.try_send(Command::Stop(None));
+        }
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        self.try_send(Command::Stop(Some(tx)))?;
+        rx.recv().map_err(|_| TrySendError::Disconnected(()))
     }
 
     pub fn try_send(&self, command: Command) -> Result<(), TrySendError<()>> {
@@ -83,7 +125,7 @@ impl Controller {
             Self::Managed { tx, .. } => tx.try_send(command).map_err(simplified),
             Self::Unbound(tx) => tx
                 .try_send(match command {
-                    Command::Stop => ControllerMessage::Stop,
+                    Command::Stop(_) => ControllerMessage::Stop,
                     Command::Exit => ControllerMessage::Exit,
                     Command::Configure(_) => return Err(TrySendError::Disconnected(())),
                 })
@@ -183,17 +225,19 @@ impl<'a> Owner<'a> {
         let mut view = self.view.lock();
         *view = Arc::new(View {
             previous: view.active.clone().or_else(|| view.previous.clone()),
-            active: None,
+            ..View::default()
         });
     }
 
+    /// Acknowledge every install. A new handle is supplied only when opening
+    /// the device. Otherwise the processing owner keeps the verified transport.
     pub fn configure<T>(
         &mut self,
         mut change: Change,
         shared: &SharedConfigs,
         retirement: Option<(Retirement, Boundary)>,
         negotiate: impl FnOnce(&Prepared) -> Res<(Negotiated, T)>,
-        acknowledge: impl FnOnce(&Prepared, T) -> Res<GraphId>,
+        acknowledge: impl FnOnce(&Prepared, Option<T>) -> Res<GraphId>,
     ) -> Res<()> {
         let reply = change.reply.take();
         let result = self.apply(change, shared, retirement, negotiate, acknowledge);
@@ -211,9 +255,9 @@ impl<'a> Owner<'a> {
         shared: &SharedConfigs,
         retirement: Option<(Retirement, Boundary)>,
         negotiate: impl FnOnce(&Prepared) -> Res<(Negotiated, T)>,
-        acknowledge: impl FnOnce(&Prepared, T) -> Res<GraphId>,
+        acknowledge: impl FnOnce(&Prepared, Option<T>) -> Res<GraphId>,
     ) -> Res<()> {
-        if !Arc::ptr_eq(&self.view.lock(), &change.base) {
+        if !change.base.matches(&self.view.lock()) {
             return Err("Stale configuration change".into());
         }
         let next = change.prepared;
@@ -234,8 +278,15 @@ impl<'a> Owner<'a> {
                 return Err("Incompatible histories require retirement".into());
             }
         }
-        let (actual, handle) = negotiate(&next)?;
-        actual.verify(&next)?;
+        // A live edit keeps the verified open transport. Device changes
+        // require retirement above, as does a new run after Stop.
+        let handle = if self.installed.is_none() || retirement.is_some() {
+            let (actual, handle) = negotiate(&next)?;
+            actual.verify(&next)?;
+            Some(handle)
+        } else {
+            None
+        };
         if acknowledge(&next, handle)? != next.id() {
             return Err("Installation acknowledged a different graph".into());
         }
@@ -248,9 +299,11 @@ impl<'a> Owner<'a> {
         };
         let mut active = shared.active.lock();
         *active = Some(run.graph().config.clone());
-        *self.view.lock() = Arc::new(View {
+        let mut view = self.view.lock();
+        *view = Arc::new(View {
             active: Some(run.document()),
-            previous: change.base.previous.clone(),
+            previous: view.previous.clone(),
+            since_stop: view.since_stop.clone(),
         });
         Ok(())
     }

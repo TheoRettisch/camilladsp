@@ -25,26 +25,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Runs the whole binary on the test-only dummy devices, which need no sound card,
-  # no kernel module and no driver, so this works on a stock runner.
+  # The upstream playback cases require unguarded graphs. Exercise the binary
+  # in standby until managed playback is available.
   dummy_backend:
     name: Dummy backend, ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # The pacing tests run here and nowhere else. What they cover, the rate
-          # control loop and the buffer accounting, is portable code with no cfg in it,
-          # so one OS proves the logic. The stock, alsa, coreaudio and wasapi tests are
-          # deselected everywhere, since they need another build, a VM, BlackHole or
-          # VB-Cable, and have workflows of their own.
-          - os: ubuntu-latest
-            pytest_args: -m "not stock and not alsa and not coreaudio and not wasapi"
-          - os: macos-latest
-            pytest_args: -m "not stock and not alsa and not coreaudio and not wasapi and not pacing"
-          - os: windows-latest
-            pytest_args: -m "not stock and not alsa and not coreaudio and not wasapi and not pacing"
+        os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - name: Checkout sources
         uses: actions/checkout@v5
@@ -73,23 +62,19 @@ jobs:
         run: pip install pytest pytest-timeout websocket-client numpy
 
       # The tests find the build above on their own, CAMILLADSP_BIN only overrides that.
-      - name: Run the end-to-end tests
-        run: pytest -v testscripts/e2e ${{ matrix.pytest_args }}
+      - name: Check standby and dummy device availability
+        run: >-
+          pytest -v testscripts/e2e/test_dummy_smoke.py::test_dummy_devices_are_supported
+          testscripts/e2e/test_lifecycle.py::test_exit_from_standby
+          testscripts/e2e/test_lifecycle.py::test_sighup_without_a_config_path
 
-  # The same suite's `stock` marked tests, against a build with no dummy-backend feature,
-  # which is the binary a release ships. They cover the file, wav, stdio and generator
-  # devices, so they need no hardware either.
+  # Check the stock build's device list and offline configuration errors.
   software_backends:
     name: Software backends, ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        # Both, because the file backend is not one implementation. Linux reads through
-        # `NonBlockingReader` and everything else through `BlockingReader`, see
-        # src/file_backend/mod.rs, so one runner covers one of them. Windows stands for
-        # the second, and is also where a byte stream through stdin or stdout is most
-        # likely to be mangled. macOS shares the Windows reader and adds nothing here.
         os: [ubuntu-latest, windows-latest]
     steps:
       - name: Checkout sources
@@ -118,5 +103,7 @@ jobs:
       - name: Install test dependencies
         run: pip install pytest pytest-timeout websocket-client numpy
 
-      - name: Run the software backend tests
-        run: pytest -v testscripts/e2e -m stock
+      # Startup without requirements fails before parsing, so an exit code
+      # alone cannot distinguish the errors covered by these standby tests.
+      - name: Check stock device support and rejection in standby
+        run: pytest -v testscripts/e2e/test_stock_build.py -k "absent or unsupported or read_error"

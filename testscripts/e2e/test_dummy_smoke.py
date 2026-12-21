@@ -71,8 +71,9 @@ def test_status_getters(cdsp):
     assert cdsp.send("GetClippedSamples") == 0
 
 
-def test_dummy_devices_are_supported(cdsp):
+def test_dummy_devices_are_supported(start_cdsp):
     """A build with the dummy-backend feature should advertise the devices."""
+    cdsp = start_cdsp(config=None, extra_args=["--wait"], wait_for_running=False)
     playback_types, capture_types = cdsp.send("GetSupportedDeviceTypes")
     assert "Dummy" in playback_types
     assert "Dummy" in capture_types

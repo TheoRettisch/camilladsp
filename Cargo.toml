@@ -91,7 +91,7 @@ azo = { version = "0.6.1", default-features = false }
 camilladsp-schema = { version = "=5.0.0-beta.3", path = "camilladsp-schema" }
 serde ={ version = "1.0", features = ["derive", "rc"] }
 yaml_serde = "0.10.3"
-serde_json = "1.0"
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
 json-patch = "5.0.0"
 realfft = "3.5.1"
 #realfft = { git = "https://github.com/HEnquist/realfft", branch = "better_errors" }

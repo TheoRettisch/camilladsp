@@ -89,7 +89,7 @@ fn monitor_signals(
                 }
             }
             SIGUSR1 => {
-                if let Err(e) = tx_command_thread.try_send(Command::Stop) {
+                if let Err(e) = tx_command_thread.try_send(Command::Stop(None)) {
                     error!("Error sending stop message: {e}");
                 }
             }

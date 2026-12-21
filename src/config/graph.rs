@@ -117,6 +117,10 @@ impl Prepared {
         &self.binding.graph
     }
 
+    pub(crate) fn into_document(self) -> Arc<Graph> {
+        self.binding.graph
+    }
+
     pub(crate) fn plan(&self) -> &Plan {
         &self.plan
     }
@@ -261,6 +265,7 @@ impl<'a> Preview<'a> {
     }
 
     pub(crate) fn install(&mut self, next: Prepared, retired: Option<Retirement>) -> Res<()> {
+        let attempt = self.detector.observation().attempt();
         if let Some(proof) = retired {
             proof.verify(self.id())?;
             self.detector.install_after_retirement(next.plan)?;
@@ -268,12 +273,13 @@ impl<'a> Preview<'a> {
             if self.needs_restart(&next) {
                 return Err("Device restart requires retirement".into());
             }
-            // An unchanged detector plan can still accompany different gains or filters.
-            let attempt = self.detector.observation().attempt();
             self.detector.replace(next.plan)?;
-            if self.detector.observation().attempt() == attempt {
-                self.detector.begin(Context::PreRelease);
-            }
+        }
+        // A plan change restarts observation in the old context. A gain or
+        // filter change alone can leave the entire old attempt intact.
+        let current = self.detector.observation();
+        if current.attempt() == attempt || current.context() != Context::PreRelease {
+            self.detector.begin(Context::PreRelease);
         }
         self.binding = next.binding;
         self.state = State::Held;

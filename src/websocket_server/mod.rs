@@ -67,7 +67,7 @@ use self::utils::{accept_secure_stream, make_acceptor};
 use crate::ProcessingState;
 use crate::Res;
 use crate::config::{
-    admission::{Command, Controller},
+    admission::{Base, Command, Controller},
     graph::{self, Graph},
 };
 use crate::signal_monitor::{self, SignalLevelSide as MonitorSignalLevelSide};
@@ -808,6 +808,21 @@ make_handler!(TcpStream, handle_tcp);
 #[cfg(feature = "secure-websocket")]
 make_handler!(TlsStream<TcpStream>, handle_tls);
 
+// Ordinary v5 clients cannot parse an extra `protection: null` field.
+fn config_document(graph: &Graph) -> impl serde::Serialize {
+    #[derive(serde::Serialize)]
+    #[serde(untagged)]
+    enum Document<'a> {
+        Protected(&'a Graph),
+        Ordinary(&'a config::Configuration),
+    }
+    if graph.protection.is_some() {
+        Document::Protected(graph)
+    } else {
+        Document::Ordinary(&graph.config)
+    }
+}
+
 fn handle_command(
     command: WsCommand,
     shared_data_inst: &ServerData,
@@ -816,7 +831,7 @@ fn handle_command(
     let controller = &shared_data_inst.command_sender;
     match command {
         WsCommand::Reload {} => {
-            let base = controller.view();
+            let base = controller.replacement();
             let cfg_path = shared_data_inst.active_config_path.lock().clone();
             match cfg_path {
                 Some(path) => Some(WsReply::Reload {
@@ -1446,7 +1461,7 @@ fn handle_command(
                 yaml_serde::from_str::<Graph>(&config_yml),
                 None,
                 controller,
-                controller.view(),
+                controller.replacement(),
             ),
         }),
         WsCommand::SetConfigJson { value: config_json } => Some(WsReply::SetConfigJson {
@@ -1454,7 +1469,7 @@ fn handle_command(
                 serde_json::from_str::<Graph>(&config_json),
                 None,
                 controller,
-                controller.view(),
+                controller.replacement(),
             ),
         }),
         WsCommand::PatchConfig { value } => {
@@ -1474,7 +1489,7 @@ fn handle_command(
                     serde_json::from_value::<Graph>(conf_as_value),
                     None,
                     controller,
-                    base,
+                    Base::Edit(base),
                 ),
             })
         }
@@ -1504,15 +1519,15 @@ fn handle_command(
                     serde_json::from_value::<Graph>(conf_as_value),
                     None,
                     controller,
-                    base,
+                    Base::Edit(base),
                 ),
             })
         }
         WsCommand::ReadConfig { value: config_yml } => {
-            match yaml_serde::from_str::<config::Configuration>(&config_yml) {
+            match yaml_serde::from_str::<Graph>(&config_yml) {
                 Ok(conf) => Some(WsReply::ReadConfig {
                     result: WsResult::Ok,
-                    value: yaml_serde::to_string(&conf).unwrap(),
+                    value: yaml_serde::to_string(&config_document(&conf)).unwrap(),
                 }),
                 Err(error) => {
                     debug!("Error reading config: {error}");
@@ -1526,10 +1541,10 @@ fn handle_command(
             }
         }
         WsCommand::ReadConfigJson { value: config_json } => {
-            match serde_json::from_str::<config::Configuration>(&config_json) {
+            match serde_json::from_str::<Graph>(&config_json) {
                 Ok(conf) => Some(WsReply::ReadConfigJson {
                     result: WsResult::Ok,
-                    value: serde_json::to_string(&conf).unwrap(),
+                    value: serde_json::to_string(&config_document(&conf)).unwrap(),
                 }),
                 Err(error) => {
                     error!("Error reading config: {}", error);
@@ -1542,10 +1557,10 @@ fn handle_command(
                 }
             }
         }
-        WsCommand::ReadConfigFile { value: path } => match config::load_config(&path) {
+        WsCommand::ReadConfigFile { value: path } => match graph::read_graph(&path) {
             Ok(conf) => Some(WsReply::ReadConfigFile {
                 result: WsResult::Ok,
-                value: yaml_serde::to_string(&conf).unwrap(),
+                value: yaml_serde::to_string(&config_document(&conf)).unwrap(),
             }),
             Err(error) => {
                 debug!("Error reading config file: {error}");
@@ -1558,11 +1573,11 @@ fn handle_command(
             }
         },
         WsCommand::ValidateConfig { value: config_yml } => {
-            match yaml_serde::from_str::<config::Configuration>(&config_yml) {
-                Ok(mut conf) => match config::validate_config(&mut conf, None) {
-                    Ok(_) => Some(WsReply::ValidateConfig {
+            match yaml_serde::from_str::<Graph>(&config_yml) {
+                Ok(conf) => match controller.validate(conf) {
+                    Ok(conf) => Some(WsReply::ValidateConfig {
                         result: WsResult::Ok,
-                        value: yaml_serde::to_string(&conf).unwrap(),
+                        value: yaml_serde::to_string(&config_document(&conf)).unwrap(),
                     }),
                     Err(error) => {
                         debug!("Config error: {error}");
@@ -1586,11 +1601,11 @@ fn handle_command(
             }
         }
         WsCommand::ValidateConfigJson { value: config_json } => {
-            match serde_json::from_str::<config::Configuration>(&config_json) {
-                Ok(mut conf) => match config::validate_config(&mut conf, None) {
-                    Ok(_) => Some(WsReply::ValidateConfigJson {
+            match serde_json::from_str::<Graph>(&config_json) {
+                Ok(conf) => match controller.validate(conf) {
+                    Ok(conf) => Some(WsReply::ValidateConfigJson {
                         result: WsResult::Ok,
-                        value: serde_json::to_string(&conf).unwrap(),
+                        value: serde_json::to_string(&config_document(&conf)).unwrap(),
                     }),
                     Err(error) => {
                         debug!("Config error: {error}");
@@ -1613,7 +1628,7 @@ fn handle_command(
                 }
             }
         }
-        WsCommand::Stop {} => match controller.try_send(Command::Stop) {
+        WsCommand::Stop {} => match controller.stop() {
             Ok(()) => Some(WsReply::Stop {
                 result: WsResult::Ok,
             }),
@@ -1957,17 +1972,63 @@ mod tests {
             last_pb_peak_time: now,
         };
         let (ordinary, mut managed) = graph_documents(44100);
+        let mut send = |cmd| handle_command(cmd, &data, &mut local).unwrap();
+        let reply = send(WsCommand::ValidateConfigJson {
+            value: ordinary.to_string(),
+        });
+        assert!(matches!(reply, WsReply::ValidateConfigJson {
+            result: WsResult::ConfigValidationError { message }, ..
+        } if message.contains("Missing required final guard")));
+        let WsReply::ReadConfigJson {
+            result: WsResult::Ok,
+            value,
+        } = send(WsCommand::ReadConfigJson {
+            value: managed.to_string(),
+        })
+        else {
+            panic!("failed to read managed graph")
+        };
+        assert!(matches!(
+            send(WsCommand::ValidateConfigJson { value }),
+            WsReply::ValidateConfigJson {
+                result: WsResult::Ok,
+                ..
+            }
+        ));
+        // Reading does not compile the plan. Validation must check its geometry.
+        let mut oversized = managed.clone();
+        oversized["devices"]["chunksize"] = json!(65536);
+        let WsReply::ReadConfig {
+            result: WsResult::Ok,
+            value,
+        } = send(WsCommand::ReadConfig {
+            value: yaml_serde::to_string(&oversized).unwrap(),
+        })
+        else {
+            panic!("failed to read managed graph")
+        };
+        assert!(
+            matches!(send(WsCommand::ValidateConfig { value }), WsReply::ValidateConfig {
+            result: WsResult::ConfigValidationError { message }, ..
+        } if message.contains("processing capacity"))
+        );
+        assert!(data.command_sender.view().active.is_none() && rx.is_empty());
         std::thread::scope(|scope| {
             scope.spawn(move || {
+                let mut opened = false;
                 while let Ok(command) = rx.recv() {
                     let Command::Configure(change) = command else {
-                        panic!("unexpected control")
+                        // Shutdown with Stop queued but not applied.
+                        assert!(matches!(command, Command::Stop(_)));
+                        break;
                     };
                     let _ = owner.configure(
                         *change,
                         &configs,
                         None,
                         |next| {
+                            assert!(!opened, "live edit reopened the playback PCM");
+                            opened = true;
                             Ok((
                                 admission::Negotiated {
                                     id: next.id(),
@@ -1981,7 +2042,7 @@ mod tests {
                                 (),
                             ))
                         },
-                        |next, ()| Ok(next.id()),
+                        |next, _| Ok(next.id()),
                     );
                 }
             });
@@ -2065,6 +2126,12 @@ mod tests {
                 readback["protection"]["parameters"]["policies"]["hf_peak"]["limit_dbfs"],
                 -1.0
             );
+            assert!(matches!(
+                send(WsCommand::Stop {}),
+                WsReply::Stop {
+                    result: WsResult::ShutdownInProgressError
+                }
+            ));
             drop(data);
         });
     }
