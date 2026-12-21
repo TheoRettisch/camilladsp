@@ -1,0 +1,161 @@
+--- a/src/protection/peer.rs
++++ b/src/protection/peer.rs
+@@ -9,2 +9,3 @@
+ mod transport;
++mod workload;
+
+@@ -116,2 +117,4 @@
+     nonzero: usize,
++    audit: Vec<u64>,
++    result: Option<Output>,
+ }
+@@ -197,2 +200,4 @@
+             nonzero: 0,
++            audit: vec![0; LANES * N],
++            result: None,
+         })
+@@ -357,2 +362,12 @@
+         self.was_muted = muted;
++        // Observer only. No path from this copy into assessment or conversion.
++        for (dst, sample) in self.audit.iter_mut().zip(block.waveforms.iter().flatten()) {
++            *dst = sample.to_bits();
++        }
++        if inject("peak") || inject("missing") {
++            block.waveforms[0][37] = 0.99;
++        }
++        if inject("ragged") {
++            block.waveforms[23].pop();
++        }
+         if inject("missing") {
+@@ -414,2 +429,6 @@
+         let now = autonomous::clock(now);
++        self.result = Some(result);
++        if result == Output::Silence {
++            assert!(block.waveforms.iter().flatten().all(|&x| x == 0.));
++        }
+         self.measured = [now, 0, 0, 0];
+@@ -487,3 +506,3 @@
+             cut("authorized");
+-        } else if autonomous::active() && healthy && self.gate == Gate::Held {
++        } else if healthy && matches!(self.gate, Gate::Held | Gate::Observing) {
+             // Validate conversion of containment zeros without authorizing an offer.
+--- a/src/protection/peer/local.rs
++++ b/src/protection/peer/local.rs
+@@ -112,3 +112,3 @@
+ impl Worker {
+-    fn control(&mut self, op: &str, now: u64, a: &Value) -> Res<bool> {
++    pub(super) fn control(&mut self, op: &str, now: u64, a: &Value) -> Res<bool> {
+         let obs = self.engine.observation();
+@@ -191,3 +191,3 @@
+
+-    fn offer(&mut self, now: u64, a: &Value) -> bool {
++    pub(super) fn offer(&mut self, now: u64, a: &Value) -> bool {
+         if inject("lost-suffix") {
+@@ -216,3 +216,3 @@
+
+-    fn apply(&mut self, now: u64, a: &Value) -> Res<(bool, Value)> {
++    pub(super) fn apply(&mut self, now: u64, a: &Value) -> Res<(bool, Value)> {
+         let op = a["op"].as_str().ok_or("missing operation")?;
+--- a/src/protection/peer/pcm.rs
++++ b/src/protection/peer/pcm.rs
+@@ -138 +138,17 @@
+ }
++
++impl Sink {
++    pub(super) fn bound_samples(&self) -> &[u64] {
++        &self.samples
++    }
++
++    pub(super) fn observed_bytes(&self, signal: bool) -> &[u8] {
++        if signal {
++            assert_eq!(self.cursor, N);
++            &self.accepted
++        } else {
++            assert!(self.converted.iter().all(|&b| b == 0));
++            &self.converted
++        }
++    }
++}
+--- a/src/protection/peer/pipeline.rs
++++ b/src/protection/peer/pipeline.rs
+@@ -7,7 +7,3 @@
+     audiodevice::*,
+-    config::{
+-        AlsaSampleFormat, PipelineStep,
+-        admission::Negotiated,
+-        graph::{Prepared, Requirements},
+-    },
++    config::{AlsaSampleFormat, PipelineStep, admission::Negotiated, graph::GraphId},
+     engine_pipeline::{EnginePipeline, start_with_devices},
+@@ -84,2 +80,3 @@
+     engine: EnginePipeline,
++    pub graph_id: GraphId,
+     input: Sender<AudioChunk>,
+@@ -97,39 +94,5 @@
+         }
+-        let doc: Value =
+-            yaml_serde::from_str(include_str!("../../../testdata/protection-parity.yml"))?;
+-        let mut inventory = doc["processors"]["protection"]["parameters"].clone();
+-        for key in ["activity", "routing_sha256"] {
+-            inventory.as_object_mut().unwrap().remove(key);
+-        }
+-        if power {
+-            for (name, kind, tau, limit) in [
+-                ("s", "short_power", 0.1, -20.),
+-                ("l", "long_power", 1., -25.),
+-            ] {
+-                inventory["policies"][name] = json!({"kind":kind,"targets":["tw_l","tw_r"],
+-                    "tau_s":tau,"limit_dbfs":limit});
+-            }
+-        }
+-        let required = Requirements {
+-            calibration: 1,
+-            targets: serde_json::from_value(inventory)?,
+-        };
+-        // A four-block impulse makes a surviving filter observable even behind HOLD.
+-        let mut taps = vec![0.; 4 * N + 1];
+-        taps[4 * N] = 1.;
+-        let mapping: Vec<_> = (0..6)
+-            .map(|dest| json!({"dest":dest,"sources":[{"channel":dest%4}]}))
+-            .collect();
+-        let graph = json!({
+-            "devices":{"samplerate":rate,"chunksize":N,"queuelimit":1,
+-                "multithreaded":true,"worker_threads":2,"volume_limit":0.0,"volume_ramp_time_ms":20.0,
+-                "capture":{"type":"Alsa","device":"input","channels":4,"format":"S32_LE"},
+-                "playback":{"type":"Alsa","device":"output","channels":LANES,"format":"S24_3_LE"}},
+-            "mixers":{"out":{"channels":{"in":4,"out":LANES},"mapping":mapping}},
+-            "filters":{"echo":{"type":"Conv","parameters":{"type":"Values","values":taps}}},
+-            "protection":{"name":"guard","channels":LANES,"mode":"Managed","parameters":required.targets},
+-            "pipeline":[{"type":"Mixer","name":"out"},{"type":"Filter","channels":[4,5],"names":["echo"]},
+-                        {"type":"Processor","name":"guard"}]
+-        });
+-        let prepared = Prepared::prepare(serde_json::from_value(graph)?, None, &required)?;
++        assert!(!power);
++        let (prepared, names) = workload::prepare(rate)?;
++        let graph_id = prepared.id();
+         // Scripted transport facts. No snd_pcm handle is created.
+@@ -141,3 +104,3 @@
+             period: 128,
+-            buffer: 1024,
++            buffer: 4096,
+             direct_hw: true,
+@@ -146,3 +109,3 @@
+         let mut config = prepared.graph().config.clone();
+-        if !matches!(config.pipeline.as_mut().and_then(Vec::pop),Some(PipelineStep::Processor(p)) if p.name=="guard" && !p.is_bypassed())
++        if !matches!(config.pipeline.as_mut().and_then(Vec::pop),Some(PipelineStep::Processor(p)) if p.name=="protection" && !p.is_bypassed())
+         {
+@@ -150,4 +113,4 @@
+         }
+-        let cache = ConvCoeffCache::transformed(&config, &["echo".into()], prepared.impulses())?;
+-        if cache.len() != 1 {
++        let cache = ConvCoeffCache::transformed(&config, &names, prepared.impulses())?;
++        if cache.len() != names.len() {
+             return Err("missing prepared FIR".into());
+@@ -159,2 +122,3 @@
+         let shared = StatusStructs::default();
++        shared.processing.set_target_volume(0, 3.);
+         let (mut engine, status) = start_with_devices(
+@@ -179,2 +143,3 @@
+                 engine,
++                graph_id,
+                 input,

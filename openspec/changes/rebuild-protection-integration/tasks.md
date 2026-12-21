@@ -101,6 +101,12 @@ selects corrected power and LF for integration. WP1 and 2.6 remain blocked.
   admitted samples with the pinned v5 reference separately from detector parity.
 - [ ] 4.3 Preserve actual per-candidate Main volume provenance atop the native v5 fader; do not replace upstream Volume/mute/ramp code unless the ledger demonstrates a missing requirement. Verify startup ceiling, ramp reversal/resize, muted level changes, Aux ceiling and admitted ordinary fade behavior using the upstream v5 fader implementation and tests first, then focused reference cases only for absent behavior or provenance.
 - [ ] 4.4 Bind the prepared guard plan and identities to the existing v5 validation/impulse/transformed FIR cache and config-update boundary; reuse upstream filter, capture dependency/sidechain and reload fixes, adding only missing guarantees from the ledger. Verify installed hash/taps match, configuration updates see correct processor dependencies and invalid plans or interrupted installs leave the previous state intact.
+
+  [Phase 1 O](phase-1-o/README.md) exercises 4.2–4.4 on the retained pair in memory. It compares
+  final candidates, applied Main gains and accepted PCM with ordinary beta 3 and checks containment
+  and rejected replacements. Keep these tasks open for production ownership, concurrent edits and
+  installation, including the distinction between source and detector positions after Discard.
+
 - [ ] 4.5 Reuse EnginePipeline, the four-party startup barrier, RT channels and native control
   paths. Add missing bounded servicing, installation acknowledgement, ordered edits and
   shutdown/reopen guarantees. Verify idle capture, backpressure, Stop, exit, disconnect and failed
