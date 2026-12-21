@@ -1,0 +1,996 @@
+{
+  "advance_ns": {
+    "44100": 2028941044,
+    "48000": 2024333334
+  },
+  "after": "503240f52d2dd5bd442776259fe111bf16abb2ac7db248085df1886b4a7f56e7",
+  "attempts": {
+    "count": 122,
+    "sha256": "916564d5823cd68127092e83e6fceb75b9b98b594d1f1be9f95b4e8ea7370259"
+  },
+  "baseline": "72c8d79fe00f25d238f377cc638691a15500a0630dc3bb863620befb6b07ef4c",
+  "before": "fa40aa7204054badb57eadae929a13032e7fa95501fe739d828f6e33f505a4ca",
+  "binaries": {
+    "B": "5fab3cc3b2775e8296da420afb2336a3437f7f7f1dac6642bf3b3d580de4dbf0",
+    "C": "5fab3cc3b2775e8296da420afb2336a3437f7f7f1dac6642bf3b3d580de4dbf0",
+    "D": "b6bc5f610ab855baa085d6686b73fde0ab374d6fa8e55ac8a981c3417db331aa",
+    "F": "5fab3cc3b2775e8296da420afb2336a3437f7f7f1dac6642bf3b3d580de4dbf0",
+    "M": "5fab3cc3b2775e8296da420afb2336a3437f7f7f1dac6642bf3b3d580de4dbf0",
+    "W": "649876fe5715607486d37f2bbabcc819962adba4ad40bbd4d138e52c159bf9ca",
+    "renewal": "f17662bcfe28d512d57926fa95aabcb3dae084725434e42f68c3064076d49f91"
+  },
+  "build": "0de918c0af0020c19da5db1423a2ff7de69c5bde4cb86b6826e4a8469dedf741",
+  "cargo": "cargo 1.97.1 (c980f4866 2026-06-30)",
+  "catalog": "4dc4eec7742551c1eb2779a4a358895773761170d81dc9570915596c06423cbe",
+  "controls": {
+    "evidence/phase-1-j-2026-12-21/replay.py": "6f78c861a0ba5a103eb379af6e209dcc208a2fd0fec515cb1b3a39831a09b255",
+    "evidence/phase-1-j-2026-12-21/score.py": "55cd7a157c52d1bea5f567463a0176bb9c2f23897a7a55c9a92e6875f4f95c2d",
+    "evidence/phase-1-jk-2026-12-21/prepare.py": "2aa4afa33c6a7361bdb6c0110b97cb25067db8c7747feecdb9a337c529badf91",
+    "evidence/phase-1-jk-2026-12-21/replay.py": "7587e6a9933608bc085f8a49d29d4c3c780b6bf89293a9ea7ed8d672dfbf7a40",
+    "tools/n100_a/sustained-replay.py": "389965e461861028609f72cced7c875627d0566a2bce1c27089cb3e77dbb18ba"
+  },
+  "delta": {
+    "CamillaWatchdog/tools/n100_a/src/autonomous.rs": [
+      "24989b0c21bdd989ee574cd27723c7b62d28ba72b564f199d227cea3b28ab21b",
+      "295079c029047187df1af1dc2726872523ecd607f866f249ed2e6494f605935f"
+    ],
+    "CamillaWatchdog/tools/n100_a/src/plan.rs": [
+      "691c6d6a997d3c82e121ef35345055fd9933e4374d67553661eb9601185645c9",
+      "6b586e64744bafaa0bfa90227f7c45ee6cdc10e268868d807952228879538825"
+    ],
+    "CamillaWatchdog/tools/wd_p1/src/peer/autonomous.rs": [
+      "503234bbe6a757eb0f2e5bc1ef0649da65fad46fb624d45c75754e54f43546b2",
+      "835606b17e7cdde97c0010e16f49d2c02de6176b6cb124036fbb0b074a11ec49"
+    ],
+    "CamillaWatchdog/tools/wd_p1/src/peer/opening.rs": [
+      null,
+      "8d4f98e83b7f679fd6f4d3a70d73e739ed4ae7e9830df3262cd0077864fba3ba"
+    ],
+    "CamillaWatchdog/tools/wd_p1/src/peer/policy.rs": [
+      "fdb696518d515ff8c0714d0dea48c1410005b7b8e55fff12d7fa4fe9b4eaca23",
+      "f989d437e596d88f2b610c3303b5b007e7f630b952081ece54ca4f860fcfd219"
+    ],
+    "CarmillaBackend/music/integration/phase1/src/autonomous.rs": [
+      "7b09e2ba7448e7623c86d9edeba250d35a541e4e5ac698390135b835a27ee9a5",
+      "fca0ae7edd5f43ed51d0f25eb32ca0821691a96cf85b4790d356b9475d8b2994"
+    ],
+    "CarmillaDSP-Buildroot/tools/phase1-supervision/autonomous.py": [
+      "48561401c47d79a3f93a264f8b0c32a0883888c19712c49dc6369655443c986d",
+      "5831dd31f576f9f813c1d932a18c9790ee42d4eb3356672ad44add8373c35650"
+    ],
+    "CarmillaDSP-Buildroot/tools/phase1-supervision/autonomous_plan.py": [
+      "756bdbd14af6c35854ccf33f93f41192e7c45e47b2e8b872efa718d4c381fa94",
+      "0f075bd8f1d181e5fe23b33f0294dc34d53a3b07811decee6e801de765948b4b"
+    ],
+    "camilladsp-protected/src/protection/peer.rs": [
+      "e0ee8ebd4477d59e8b0c05a825042928c3dcc1794b10ef603c279b9ec3201eef",
+      "1be81783506ef359106140b830301a162e0de0c6eb040df85701a658a965c896"
+    ],
+    "camilladsp-protected/src/protection/peer/autonomous.rs": [
+      "35e4fad7777faab32566e2663be1232a6c0067f9567059ae6d314f48befda95f",
+      "782b4a01578f1152083988287e933f219b6a641f4f9e06543e6f01f154e19da2"
+    ],
+    "camilladsp-protected/src/protection/peer/local.rs": [
+      "bbb4b2bd59820a0a392408ae4093eb05d842de82423bccb2426d19b9cfb10940",
+      "a92324b5f735bd1005781658d1056f4888167648981c0002a76b40f2322f169d"
+    ],
+    "camilladsp-protected/src/protection/peer/pcm.rs": [
+      "961362cdeb1f2d26eaabcc6c5838e3d162e2fe8db3cb88a8a1140286c0bcf049",
+      "0be1a46640f52436527b318f568179915d57e961298bb98ed01cbd657984eb02"
+    ],
+    "camilladsp-protected/src/protection/peer/pipeline.rs": [
+      "913ed2402d619fdffff06217ad2a8b667db294abc68ee15fb757a53bb2859567",
+      "a46faab8c8abb368c13da33d9ebc137697f3abd439f13dc565b98021718361d6"
+    ],
+    "camilladsp-protected/src/protection/peer/playback.rs": [
+      null,
+      "8f2eb46bd9f8acee42419ff2c5e160e2d30990e08c58abcfb5230365a5aee2f3"
+    ],
+    "camilladsp-protected/src/protection/peer/workload.rs": [
+      null,
+      "99492d394d4da414da7a5dd56d11ba6852f9c2398456af80551425a2e743a3c0"
+    ]
+  },
+  "development": {
+    "11ef094175cd": {
+      "binary": {
+        "D": "8528936928f69fde0ee8d516e58c5aaa7c4199e0af6e6dba41fa286e62b8a51e",
+        "F": "d2bc7cf94fc35c7b25035ba05f6c3cfcbdb3d96958a8326ac694fe1815d8e41e",
+        "W": "bda4b5cf44a04e65c261b549070f2f3c5f4991d1dfbd2cebbf1790ec1dedaa00"
+      },
+      "sources": "e95fef3abf03b8e126026bdfde5105a9ccb28f5a7691942a12479fc3f75a33cf"
+    },
+    "1214e044f303": {
+      "binary": {
+        "D": "e17f78d3bdde3ae0f525aff23f91b0426b77fe30d9fd67dced09c9369e74aa65",
+        "F": "2fe6edb4e8880543eb642551edc5de3c6d5edc118a1868d1554a72e6b557a05c",
+        "W": "322f9a7d236c60f87d0f3e359752c258c106674ef6dd9cc7da1cf398e36b3614"
+      },
+      "sources": "d410b2c0ffb1400633eda836c1ff3aa47aab427f6869d79b2a9d05de4f8ba4b5"
+    },
+    "a9d56d554fc7": {
+      "binary": {
+        "D": "e103225ac34cc071ab575f5a8755bce1c44ee1c5ee539c823ac66f05cafd7dcb",
+        "F": "73d94e0666e178ba0ec209ebe53ffb68a5477334b8f5a26d99ed3652f17c8493",
+        "W": "58d74160aa4a0a3176c3b6c56a0293961fc7da81acc3c72e490222a321840f93"
+      },
+      "sources": "23cc3907255b67ba79e9049ef895a9849a7450cbe9f7c9487f5f63ad3181bb91"
+    }
+  },
+  "gains": {
+    "O_first": [
+      272,
+      304,
+      368
+    ],
+    "X_from_OPEN": [
+      16,
+      48,
+      112
+    ],
+    "ordered_target_dB": [
+      [
+        3,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        3,
+        -6,
+        -3,
+        -9,
+        -6
+      ],
+      [
+        3,
+        18,
+        12,
+        6,
+        6
+      ],
+      [
+        -6,
+        18,
+        12,
+        6,
+        6
+      ]
+    ]
+  },
+  "graphs": {
+    "44100": {
+      "coeffs/44100/mid_hp.raw": "0647736bdb077d0e49fb230d9df64eaf4a831d273553a38fd4027e3835e144a6",
+      "coeffs/44100/mid_lp.raw": "5ac5785cb0232212c61fd0a19dd4b6377eab16e800fb1120c70b02fa5ecd8806",
+      "coeffs/44100/sub_lp.raw": "21706f788a13aaec118648bfe158d9961133594d24853d76a81f89b3cc72c793",
+      "coeffs/44100/tweeter_hp.raw": "378105966441d3f98fa5965254d7ead52cf02193005db4519db2d364f9a08f18",
+      "installed.json": "5006e8b7a33c8b8bdfaabce09f295735bcd0ea80335e157f29bd5d43ede3a485",
+      "managed.json": "2881ca0ceac541e55ea2d8f10088834a077e1ea1d8247a31e7f8234b64a28800",
+      "ordinary.json": "fcfe528ccc534468df7cb948c55d2e6adc0415edc31c4ffb903f5a70e5e654bc",
+      "requirements.json": "c7e2ce74760fc02e9c47073158f1c958d06887a3b5b82d7c751f453728af8707",
+      "scope.json": "791429ad75fc0cf873692409dc7c67a09ff422092ef4d44152a99beb41421545",
+      "verified/mid_hp.raw": "0647736bdb077d0e49fb230d9df64eaf4a831d273553a38fd4027e3835e144a6",
+      "verified/mid_lp.raw": "5ac5785cb0232212c61fd0a19dd4b6377eab16e800fb1120c70b02fa5ecd8806",
+      "verified/sub_lp.raw": "21706f788a13aaec118648bfe158d9961133594d24853d76a81f89b3cc72c793",
+      "verified/tweeter_hp.raw": "378105966441d3f98fa5965254d7ead52cf02193005db4519db2d364f9a08f18"
+    },
+    "48000": {
+      "installed.json": "4c5366470809fcd8d18d0dd72957c5f7b8c3ed714cb267f453324467bd1e4263",
+      "managed.json": "6d8cb7aa56766542aa11884e877a683070018833d7a7081b15426c536da82c15",
+      "ordinary.json": "0c71925503aac15513304c0ba200ed28ed86f349e7b022d84bec44b9c842873a",
+      "requirements.json": "c7e2ce74760fc02e9c47073158f1c958d06887a3b5b82d7c751f453728af8707",
+      "scope.json": "0f3ea84ece68efd58994a5b9b032d97b310e84515b112531b5133d9ccd78a8d3"
+    }
+  },
+  "hash_order": [
+    "input",
+    "candidate",
+    "gain",
+    "output",
+    "accepted",
+    "held"
+  ],
+  "host": {
+    "kernel": "6.18.58.1-microsoft-standard-WSL2",
+    "python": "3.14.7 (main, Dec 17 2026, 11:31:54) [GCC 15.2.0]",
+    "rustflags": null
+  },
+  "joined": "d64330c9c28e0f89e43d318ad96f0ee0c60f70d4c4732ecf5945b1e2dcbdace5",
+  "launch": "H, private WD edge, W/D start ahead by (ceil(2*rate/256)+4) block periods + 3 ms, hold under stop, other roles unchanged",
+  "launches": {
+    "combined": {
+      "C": {
+        "capacity": 0,
+        "q": 4000000
+      },
+      "P": {
+        "capacity": 0,
+        "request_ns": 9000000
+      },
+      "W": {
+        "capacity": 0,
+        "settled": true
+      }
+    },
+    "corrupt": {
+      "C": {
+        "capacity": 0,
+        "q": 4000000
+      },
+      "D": {
+        "capacity": 0,
+        "fault": "corrupt"
+      },
+      "P": {
+        "capacity": 0,
+        "request_ns": 9000000
+      },
+      "W": {
+        "capacity": 0,
+        "settled": true
+      }
+    },
+    "decisive": {
+      "C": {
+        "capacity": 0,
+        "q": 4000000
+      },
+      "D": {
+        "capacity": 0,
+        "fault": "decisive"
+      },
+      "P": {
+        "capacity": 0,
+        "request_ns": 9000000
+      },
+      "W": {
+        "capacity": 0,
+        "settled": true
+      }
+    },
+    "demand": {
+      "B": {
+        "capacity": 4096
+      },
+      "C": {
+        "capacity": 4096,
+        "q": 4000000,
+        "withhold_assert": true
+      },
+      "D": {
+        "capacity": 4096
+      },
+      "F": {
+        "capacity": 4096
+      },
+      "M": {
+        "capacity": 4096
+      },
+      "P": {
+        "capacity": 4096,
+        "request_ns": 9000000
+      },
+      "W": {
+        "capacity": 4096,
+        "settled": true
+      }
+    },
+    "missed": {
+      "C": {
+        "capacity": 0,
+        "q": 4000000
+      },
+      "D": {
+        "capacity": 0,
+        "fault": "missed"
+      },
+      "P": {
+        "capacity": 0,
+        "request_ns": 9000000
+      },
+      "W": {
+        "capacity": 0,
+        "settled": true
+      }
+    },
+    "missing": {
+      "C": {
+        "capacity": 0,
+        "q": 4000000
+      },
+      "D": {
+        "capacity": 0,
+        "fault": "missing"
+      },
+      "P": {
+        "capacity": 0,
+        "request_ns": 9000000
+      },
+      "W": {
+        "capacity": 0,
+        "settled": true
+      }
+    },
+    "music": {
+      "C": {
+        "capacity": 0,
+        "q": 4000000
+      },
+      "P": {
+        "capacity": 0,
+        "request_ns": 39000000
+      },
+      "W": {
+        "capacity": 0,
+        "settled": true
+      }
+    },
+    "overflow": {
+      "B": {
+        "capacity": 4096
+      },
+      "C": {
+        "capacity": 4096,
+        "q": 4000000
+      },
+      "D": {
+        "capacity": 4096
+      },
+      "F": {
+        "capacity": 2
+      },
+      "M": {
+        "capacity": 4096
+      },
+      "P": {
+        "capacity": 4096,
+        "request_ns": 9000000
+      },
+      "W": {
+        "capacity": 4096,
+        "settled": true
+      }
+    },
+    "peak": {
+      "C": {
+        "capacity": 0,
+        "q": 4000000
+      },
+      "D": {
+        "capacity": 0,
+        "fault": "peak"
+      },
+      "P": {
+        "capacity": 0,
+        "request_ns": 9000000
+      },
+      "W": {
+        "capacity": 0,
+        "settled": true
+      }
+    },
+    "prefix": {
+      "B": {
+        "capacity": 4096
+      },
+      "C": {
+        "capacity": 4096,
+        "q": 4000000
+      },
+      "D": {
+        "capacity": 4096
+      },
+      "F": {
+        "capacity": 4096,
+        "partial": true
+      },
+      "M": {
+        "capacity": 4096
+      },
+      "P": {
+        "capacity": 4096,
+        "request_ns": 9000000
+      },
+      "W": {
+        "capacity": 4096,
+        "settled": true
+      }
+    },
+    "publisher": {
+      "C": {
+        "capacity": 0,
+        "q": 4000000
+      },
+      "F": {
+        "capacity": 0,
+        "stall": true
+      },
+      "P": {
+        "capacity": 0,
+        "request_ns": 9000000
+      },
+      "W": {
+        "capacity": 0,
+        "settled": true
+      }
+    },
+    "stale": {
+      "C": {
+        "capacity": 0,
+        "q": 4000000
+      },
+      "D": {
+        "capacity": 0,
+        "fault": "stale"
+      },
+      "P": {
+        "capacity": 0,
+        "request_ns": 9000000
+      },
+      "W": {
+        "capacity": 0,
+        "settled": true
+      }
+    }
+  },
+  "lock": "ef788b87874a10ab2988ac67667259f7765db8a781f26772770766f8060e3ec2",
+  "logical": {
+    "controls": 66,
+    "first": "1e0a5d203458460671291a170109998c18147d6642299c40497a0dca69efed3e",
+    "negative": [
+      "44100 a081f75a6aeba20880f728df53e228a3 assessment discontinuity",
+      "48000 91ef615653e1de6f8f6ea42bd3bd5236 assessment discontinuity"
+    ],
+    "repeat": "b64fc251aebe16af81d9b0aae5da62405e273ca9b123b6d588432fc93f2e6c4a"
+  },
+  "observer": {
+    "capture": "off",
+    "detail": 4096,
+    "lane_counts": 5,
+    "overflow_F": 2,
+    "record_bytes_D_to_W": 128,
+    "scheduling": "SCHED_OTHER",
+    "streams": 6,
+    "summary": 0
+  },
+  "ordinary": "49ffe5be49fa49e1506fc081abeb7537e7a8169d",
+  "owner": "defbb83528747e7f1952cd09d503fff314c547f6",
+  "pins": {
+    "CamillaWatchdog/openspec/deferred/native-protection-integration-planning/phase-1/implementation/inputs.json": "fecbdbf5539c3e2c2982dd7841bf26b37daf92dfd7c25d5f1170fd12e878c16d",
+    "CamillaWatchdog/openspec/deferred/native-protection-integration-planning/phase-1/implementation/pages.json": "2116a736b2f468ad0433da024647ffad26de6c0fcf6866a208b4b62ff6e09302",
+    "CamillaWatchdog/tools/n100_a/autonomous-build.sh": "aef4e8b362540238489e37993bfe151e4f16eba085c2edda38fad7c7db7a2419",
+    "CarmillaDSP-Buildroot/tools/phase1-supervision/autonomous_manifest.py": "7ea8066218a2509cd8ddfb1bd83b940fcd1320d2dbdb0a25976079812253de99"
+  },
+  "plans": {
+    "44100-combined": {
+      "duration_ns": 720000000,
+      "play_offset_ns": 30000000,
+      "profile": "combined",
+      "rate_hz": 44100,
+      "seed": 16421,
+      "trace": "summary",
+      "v": 1,
+      "warmup_ns": 90000000,
+      "workload": "phase-1-x"
+    },
+    "44100-corrupt": {
+      "duration_ns": 360000000,
+      "play_offset_ns": 30000000,
+      "profile": "combined",
+      "rate_hz": 44100,
+      "seed": 16421,
+      "trace": "summary",
+      "v": 1,
+      "warmup_ns": 90000000,
+      "workload": "phase-1-x"
+    },
+    "44100-decisive": {
+      "duration_ns": 360000000,
+      "play_offset_ns": 30000000,
+      "profile": "combined",
+      "rate_hz": 44100,
+      "seed": 16421,
+      "trace": "summary",
+      "v": 1,
+      "warmup_ns": 90000000,
+      "workload": "phase-1-x"
+    },
+    "44100-demand": {
+      "duration_ns": 360000000,
+      "play_offset_ns": 30000000,
+      "profile": "combined",
+      "rate_hz": 44100,
+      "seed": 16421,
+      "trace": "detail",
+      "v": 1,
+      "warmup_ns": 90000000,
+      "workload": "phase-1-x"
+    },
+    "44100-missed": {
+      "duration_ns": 360000000,
+      "play_offset_ns": 30000000,
+      "profile": "combined",
+      "rate_hz": 44100,
+      "seed": 16421,
+      "trace": "summary",
+      "v": 1,
+      "warmup_ns": 90000000,
+      "workload": "phase-1-x"
+    },
+    "44100-missing": {
+      "duration_ns": 360000000,
+      "play_offset_ns": 30000000,
+      "profile": "combined",
+      "rate_hz": 44100,
+      "seed": 16421,
+      "trace": "summary",
+      "v": 1,
+      "warmup_ns": 90000000,
+      "workload": "phase-1-x"
+    },
+    "44100-music": {
+      "duration_ns": 720000000,
+      "play_offset_ns": 30000000,
+      "profile": "music",
+      "rate_hz": 44100,
+      "seed": 16421,
+      "trace": "summary",
+      "v": 1,
+      "warmup_ns": 90000000,
+      "workload": "phase-1-x"
+    },
+    "44100-overflow": {
+      "duration_ns": 360000000,
+      "play_offset_ns": 30000000,
+      "profile": "combined",
+      "rate_hz": 44100,
+      "seed": 16421,
+      "trace": "detail",
+      "v": 1,
+      "warmup_ns": 90000000,
+      "workload": "phase-1-x"
+    },
+    "44100-peak": {
+      "duration_ns": 360000000,
+      "play_offset_ns": 30000000,
+      "profile": "combined",
+      "rate_hz": 44100,
+      "seed": 16421,
+      "trace": "summary",
+      "v": 1,
+      "warmup_ns": 90000000,
+      "workload": "phase-1-x"
+    },
+    "44100-prefix": {
+      "duration_ns": 360000000,
+      "play_offset_ns": 30000000,
+      "profile": "combined",
+      "rate_hz": 44100,
+      "seed": 16421,
+      "trace": "detail",
+      "v": 1,
+      "warmup_ns": 90000000,
+      "workload": "phase-1-x"
+    },
+    "44100-publisher": {
+      "duration_ns": 360000000,
+      "play_offset_ns": 30000000,
+      "profile": "combined",
+      "rate_hz": 44100,
+      "seed": 16421,
+      "trace": "summary",
+      "v": 1,
+      "warmup_ns": 90000000,
+      "workload": "phase-1-x"
+    },
+    "44100-stale": {
+      "duration_ns": 360000000,
+      "play_offset_ns": 30000000,
+      "profile": "combined",
+      "rate_hz": 44100,
+      "seed": 16421,
+      "trace": "summary",
+      "v": 1,
+      "warmup_ns": 90000000,
+      "workload": "phase-1-x"
+    },
+    "48000-combined": {
+      "duration_ns": 720000000,
+      "play_offset_ns": 30000000,
+      "profile": "combined",
+      "rate_hz": 48000,
+      "seed": 16421,
+      "trace": "summary",
+      "v": 1,
+      "warmup_ns": 90000000,
+      "workload": "phase-1-x"
+    },
+    "48000-corrupt": {
+      "duration_ns": 360000000,
+      "play_offset_ns": 30000000,
+      "profile": "combined",
+      "rate_hz": 48000,
+      "seed": 16421,
+      "trace": "summary",
+      "v": 1,
+      "warmup_ns": 90000000,
+      "workload": "phase-1-x"
+    },
+    "48000-decisive": {
+      "duration_ns": 360000000,
+      "play_offset_ns": 30000000,
+      "profile": "combined",
+      "rate_hz": 48000,
+      "seed": 16421,
+      "trace": "summary",
+      "v": 1,
+      "warmup_ns": 90000000,
+      "workload": "phase-1-x"
+    },
+    "48000-demand": {
+      "duration_ns": 360000000,
+      "play_offset_ns": 30000000,
+      "profile": "combined",
+      "rate_hz": 48000,
+      "seed": 16421,
+      "trace": "detail",
+      "v": 1,
+      "warmup_ns": 90000000,
+      "workload": "phase-1-x"
+    },
+    "48000-missed": {
+      "duration_ns": 360000000,
+      "play_offset_ns": 30000000,
+      "profile": "combined",
+      "rate_hz": 48000,
+      "seed": 16421,
+      "trace": "summary",
+      "v": 1,
+      "warmup_ns": 90000000,
+      "workload": "phase-1-x"
+    },
+    "48000-missing": {
+      "duration_ns": 360000000,
+      "play_offset_ns": 30000000,
+      "profile": "combined",
+      "rate_hz": 48000,
+      "seed": 16421,
+      "trace": "summary",
+      "v": 1,
+      "warmup_ns": 90000000,
+      "workload": "phase-1-x"
+    },
+    "48000-music": {
+      "duration_ns": 720000000,
+      "play_offset_ns": 30000000,
+      "profile": "music",
+      "rate_hz": 48000,
+      "seed": 16421,
+      "trace": "summary",
+      "v": 1,
+      "warmup_ns": 90000000,
+      "workload": "phase-1-x"
+    },
+    "48000-overflow": {
+      "duration_ns": 360000000,
+      "play_offset_ns": 30000000,
+      "profile": "combined",
+      "rate_hz": 48000,
+      "seed": 16421,
+      "trace": "detail",
+      "v": 1,
+      "warmup_ns": 90000000,
+      "workload": "phase-1-x"
+    },
+    "48000-peak": {
+      "duration_ns": 360000000,
+      "play_offset_ns": 30000000,
+      "profile": "combined",
+      "rate_hz": 48000,
+      "seed": 16421,
+      "trace": "summary",
+      "v": 1,
+      "warmup_ns": 90000000,
+      "workload": "phase-1-x"
+    },
+    "48000-prefix": {
+      "duration_ns": 360000000,
+      "play_offset_ns": 30000000,
+      "profile": "combined",
+      "rate_hz": 48000,
+      "seed": 16421,
+      "trace": "detail",
+      "v": 1,
+      "warmup_ns": 90000000,
+      "workload": "phase-1-x"
+    },
+    "48000-publisher": {
+      "duration_ns": 360000000,
+      "play_offset_ns": 30000000,
+      "profile": "combined",
+      "rate_hz": 48000,
+      "seed": 16421,
+      "trace": "summary",
+      "v": 1,
+      "warmup_ns": 90000000,
+      "workload": "phase-1-x"
+    },
+    "48000-stale": {
+      "duration_ns": 360000000,
+      "play_offset_ns": 30000000,
+      "profile": "combined",
+      "rate_hz": 48000,
+      "seed": 16421,
+      "trace": "summary",
+      "v": 1,
+      "warmup_ns": 90000000,
+      "workload": "phase-1-x"
+    }
+  },
+  "prepared": {
+    "44100": {
+      "binding": 13663966651875002913,
+      "fir": {
+        "mid_hp": [
+          4096,
+          "0647736bdb077d0e49fb230d9df64eaf4a831d273553a38fd4027e3835e144a6"
+        ],
+        "mid_lp": [
+          256,
+          "5ac5785cb0232212c61fd0a19dd4b6377eab16e800fb1120c70b02fa5ecd8806"
+        ],
+        "sub_lp": [
+          4096,
+          "21706f788a13aaec118648bfe158d9961133594d24853d76a81f89b3cc72c793"
+        ],
+        "tweeter_hp": [
+          256,
+          "378105966441d3f98fa5965254d7ead52cf02193005db4519db2d364f9a08f18"
+        ]
+      },
+      "managed": "2881ca0ceac541e55ea2d8f10088834a077e1ea1d8247a31e7f8234b64a28800",
+      "ordinary": "fcfe528ccc534468df7cb948c55d2e6adc0415edc31c4ffb903f5a70e5e654bc",
+      "profile": "697aec9f9192284432dd8bb90fee10930fff83700a2dd84420f668f23b62edb5",
+      "requirements": "c7e2ce74760fc02e9c47073158f1c958d06887a3b5b82d7c751f453728af8707",
+      "route": "e365acebf8efae25696363cea482589d882c4ea85931ce1008a870a739a6461a",
+      "semantic": "2e4ea0e25609b9b1d5aa452a3bda395a660301adb128c08e71c37e9d086356b1",
+      "yaml": "899e3937ee917b9ec01f9bd6148bebacd8793f814faf786fd30da74c6d6aae31"
+    },
+    "48000": {
+      "binding": 1349182996331836815,
+      "fir": {},
+      "managed": "6d8cb7aa56766542aa11884e877a683070018833d7a7081b15426c536da82c15",
+      "ordinary": "0c71925503aac15513304c0ba200ed28ed86f349e7b022d84bec44b9c842873a",
+      "profile": "22500810aa254fc888595b4ddf8f53eeb70cc1605743b78b6f9a6f1b91508307",
+      "requirements": "c7e2ce74760fc02e9c47073158f1c958d06887a3b5b82d7c751f453728af8707",
+      "route": "3af6703d8e9d72871e6be6f5562fe60f872d3a1ce7c74283add737e6634ff031",
+      "semantic": "a9bc9fb339d12279713be049b271e00e8a9874d66ebf37e5d152e143e2c9b250",
+      "yaml": "bd63a2dbf9aa0bac451ffc2ab59b7e724f22bd2db2777ab6a6f105e1646037e1"
+    }
+  },
+  "projection": {
+    "44100": {
+      "assessed": 15876096,
+      "blocks": 62016,
+      "change": 9261037,
+      "digests": [
+        "8e264069b2cebe16ef8b34c96f34d7182314564d85f2b9dc2cb9f787e3073dfe",
+        "6d7d2ff03a3c371121fc9edaf3e9add9e3bf3e127d06700339cceb46f1640a3f",
+        "87bda95e949cc06de573a5f4294d289dd322dd69a6b43f58d8caaabdd645e1b0"
+      ],
+      "frames": [
+        2646000,
+        13230000,
+        96
+      ]
+    },
+    "48000": {
+      "assessed": 17280000,
+      "blocks": 67500,
+      "change": 10080037,
+      "digests": [
+        "168e848906d16865d1f0ee2bbcd355bca971f65e9d7b323e88c1146c4fefb4f9",
+        "3ac94599ae05001624159f0017f0909011c74198682981d607f5fe02b529b1ac",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      ],
+      "frames": [
+        2880000,
+        14400000,
+        0
+      ]
+    }
+  },
+  "python": "4a8c00cef9959072f69a6cbcfd69c8afe778ab407442db74c1c07995cacb13c5",
+  "references": {
+    "v5-combined-44100": {
+      "accepted": 36608,
+      "binary": "198d94391168211224d7c48090ddf82ed468546938b3afafeeb96c9e87e8863e",
+      "controls": "f3d28efff17fd349b3a3e14a02778d81a93c3d6fabbf228a13d317cc58bc1184",
+      "held": 88832,
+      "lanes": [
+        36401,
+        36396,
+        36608,
+        36608,
+        36585
+      ],
+      "nonzero": 36608,
+      "ordinary_pcm": "c9e519ad07f5ccb0bbf1f8a75525a67189b1d560f393a7edd1e097208e789817",
+      "profile": "combined",
+      "rate": 44100,
+      "sha256": [
+        "447f517d8de70d077e61489aebf1ebafe8eee3989be249f993f48b89f63122d4",
+        "4ba56f9c9e2b3e938171fb96362754579dfc75bf754551a1bd11e4cff494c177",
+        "65ca1a6a70a51bfa81d58eb3a409ef037f56222b346f1079a9525a4cb53f11e6",
+        "8ac683e9e370153467078ed7ef7e3721c6ff43e21155ce4ee0a782afaa5b3df0",
+        "02a09726198ed776459416a140898e9c0eb17980728c183b15abe6529a727d3d",
+        "da64642986724489e4b285f2a9f08f6f3a1ef8cb9e9cdd37ebfe2a0749448724"
+      ],
+      "source_nonzero": 35840
+    },
+    "v5-combined-48000": {
+      "accepted": 39680,
+      "binary": "198d94391168211224d7c48090ddf82ed468546938b3afafeeb96c9e87e8863e",
+      "controls": "d79b0c9152aa0490dd044fe9aa4f1ef53ba825038e03009ab2397ec382d7e659",
+      "held": 96512,
+      "lanes": [
+        39471,
+        39478,
+        39679,
+        39677,
+        39657
+      ],
+      "nonzero": 39680,
+      "ordinary_pcm": "fce4b4bbc4902cbae9b369fc3dc400e60f7c8b3fffbada905691e64dbcdf8ac4",
+      "profile": "combined",
+      "rate": 48000,
+      "sha256": [
+        "764be12481ef8022d87d7a35bfe1f4b99fc358c1168b879630ebe390bfec8338",
+        "69566018b9ebb48d0ee510b7294f3575fabd8c53e0559ab17dd9f4cddc9b2677",
+        "3622f74daf882a3202d1486006eafabf3afc37b6a1adfa2154f45e6da12ce9a4",
+        "d7a689946f9af23507b3a49cec42cec7e60e747c0f43bc7cf6f7bfb0a9050880",
+        "c52ed64b7242ffe74dd5960c8399d2b63885e5f07b7f616675c480367bb8583f",
+        "041c30a624ca80fab68b269e8f7964248fff5b5cd050b25329dc36bf12f3ed85"
+      ],
+      "source_nonzero": 38912
+    },
+    "v5-music-44100": {
+      "accepted": 36608,
+      "binary": "198d94391168211224d7c48090ddf82ed468546938b3afafeeb96c9e87e8863e",
+      "controls": "f3d28efff17fd349b3a3e14a02778d81a93c3d6fabbf228a13d317cc58bc1184",
+      "held": 88832,
+      "lanes": [
+        34865,
+        34861,
+        36518,
+        36195,
+        36116
+      ],
+      "nonzero": 36604,
+      "ordinary_pcm": "6e912f2457f36e8803dcdd4f4dae408f6acefcb3c8e9d8e15be85cb0fa95dccc",
+      "profile": "music",
+      "rate": 44100,
+      "sha256": [
+        "7763de6c5f00b9e23566ccd032d5470448e06c15ab9154c5116dd222de4cbcb6",
+        "5d2ffe951cdb7ac58632a435ede6e24dd3a0e343b7e73108bbeba8560f0ff90e",
+        "65ca1a6a70a51bfa81d58eb3a409ef037f56222b346f1079a9525a4cb53f11e6",
+        "35ea6ef2f1ec211abe23589f1a6a32d9f76ec0ed51bd16f31b7118110c164035",
+        "22db64bcaa0c6e29fd9c8686695518a4aec8558bf4c295944b7c1ae724301a6c",
+        "da64642986724489e4b285f2a9f08f6f3a1ef8cb9e9cdd37ebfe2a0749448724"
+      ],
+      "source_nonzero": 35836
+    },
+    "v5-music-48000": {
+      "accepted": 39680,
+      "binary": "198d94391168211224d7c48090ddf82ed468546938b3afafeeb96c9e87e8863e",
+      "controls": "d79b0c9152aa0490dd044fe9aa4f1ef53ba825038e03009ab2397ec382d7e659",
+      "held": 96512,
+      "lanes": [
+        37935,
+        37943,
+        39622,
+        39400,
+        39179
+      ],
+      "nonzero": 39680,
+      "ordinary_pcm": "618d549f0190c0ceaad1a5ffb27732048bca4edf0974b8fe258ef348fa7fd1b2",
+      "profile": "music",
+      "rate": 48000,
+      "sha256": [
+        "3805506e093d481014f62a5b0fc5b07497654feb23f000c3ba5c0c8f2f875712",
+        "1ecbffdc6d2d42dbae7b12fada09ab4d0551c25d73414f4b37c647e0d3410cb6",
+        "3622f74daf882a3202d1486006eafabf3afc37b6a1adfa2154f45e6da12ce9a4",
+        "ca80414502fae0bd2654cfababc8406a668c25e4460e29a80feece8420cfbf44",
+        "ef93814c9582c820a7fa9ed7a82d0d600712ecf223eeaa0f1cfb9a94b1aa4e38",
+        "041c30a624ca80fab68b269e8f7964248fff5b5cd050b25329dc36bf12f3ed85"
+      ],
+      "source_nonzero": 38912
+    },
+    "v5-retired-13056-44100": {
+      "accepted": 36608,
+      "binary": "198d94391168211224d7c48090ddf82ed468546938b3afafeeb96c9e87e8863e",
+      "controls": "f3d28efff17fd349b3a3e14a02778d81a93c3d6fabbf228a13d317cc58bc1184",
+      "held": 88832,
+      "lanes": [
+        36401,
+        36397,
+        36607,
+        36608,
+        36580
+      ],
+      "nonzero": 36608,
+      "ordinary_pcm": "7eac67b4a696a6ddae700d211a607eb3edac193fb504bfb322cba69ed0022ec9",
+      "profile": "retired-13056",
+      "rate": 44100,
+      "sha256": [
+        "3676da4b8938d2edad9f0c50859e1c426762ea12df8bfdbd4c48f6c5d841e487",
+        "6ed50961fa8b40743403b16032413833dbc7e2acb1fa8cd635ed6b65c8d10473",
+        "65ca1a6a70a51bfa81d58eb3a409ef037f56222b346f1079a9525a4cb53f11e6",
+        "2bfa1af7cbb6f4ea468129726140f559f3f5e697092c11093e66d4b632408650",
+        "143e0220f537ae9e65ae46f13a384177eca5a43afc11d582dbe34168141be880",
+        "da64642986724489e4b285f2a9f08f6f3a1ef8cb9e9cdd37ebfe2a0749448724"
+      ],
+      "source_nonzero": 35840
+    },
+    "v5-retired-14336-48000": {
+      "accepted": 39680,
+      "binary": "198d94391168211224d7c48090ddf82ed468546938b3afafeeb96c9e87e8863e",
+      "controls": "d79b0c9152aa0490dd044fe9aa4f1ef53ba825038e03009ab2397ec382d7e659",
+      "held": 96512,
+      "lanes": [
+        39471,
+        39478,
+        39680,
+        39680,
+        39647
+      ],
+      "nonzero": 39680,
+      "ordinary_pcm": "94e76afd9e1f29c8a4a5871ac3b705d850bcc542edfe9c2e6532d90c3c8a736a",
+      "profile": "retired-14336",
+      "rate": 48000,
+      "sha256": [
+        "b1fc61b25d2073a051a71a35ff5bbdfb4ba9068332aea3feb277268b6ca52ee7",
+        "a06d8790686e35e0dd0750aafbcce4d6a125ec201a56a74019fed74b05055c17",
+        "3622f74daf882a3202d1486006eafabf3afc37b6a1adfa2154f45e6da12ce9a4",
+        "9f4bd6b2408be57da2d843cb7cbc05b502ec9af447bf406fc5977fe19bda93d9",
+        "7ee233dd1e68a43ae0d51030ae8a7fecad5eeec15efb6e14127cabcbe84263ae",
+        "041c30a624ca80fab68b269e8f7964248fff5b5cd050b25329dc36bf12f3ed85"
+      ],
+      "source_nonzero": 38912
+    }
+  },
+  "references_note": "Full 90+720 ms schedules, truncate the ordinary stream at the closed prefix. For retired cases use the original F cursor.",
+  "review": {
+    "evidence/phase-1-opqr-2026-12-21/reference.py": "00a6e30e32128ebd415a622dfeb70c803b262f9c3cc71095ad0bbe4dc20df58e",
+    "openspec/changes/native-integration-decisions.md": "7e696f64e107608995d36af99e400e4f215decb9aa418fafb4ba588b55603f94",
+    "openspec/deferred/native-protection-integration-planning/phase-1/implementation/UVWX.md": "0f0c39b49c1d93e1d401fb7e601aa257f8c3eec23e55037ef4e9a440dae7aee6",
+    "openspec/deferred/native-protection-integration-planning/phase-1/implementation/X.md": "da6c957291b829ffeb47606ebf915f92c5c3c250ad7592953a2d6a268e8ad799"
+  },
+  "revisions": {
+    "CamillaWatchdog": "bd605c028622807420a7384c16ba3ed2a0808e32",
+    "CarmillaBackend": "e07a33f73e24b896a7a4e83745d71b3d6d543acd",
+    "CarmillaController": "5a764d40c7ea665c0b256ab370236afbbb4482b7",
+    "CarmillaDSP-Buildroot": "5530bb5ab588fac33e2b10706db7873dd2f3b4fb",
+    "CarmillaIPC": "2268d29c877cdde8eb495b05993c0756568b6977",
+    "camilladsp-protected": "8c2624800a6a0c052a46d225b61d11ecb9fcd2ce"
+  },
+  "rust": "rustc 1.97.1 (8bab26f4f 2026-07-14)\nbinary: rustc\ncommit-hash: 8bab26f4f68e0e26f0bb7960be334d5b520ea452\ncommit-date: 2026-07-14\nhost: x86_64-unknown-linux-gnu\nrelease: 1.97.1\nLLVM version: 22.1.6",
+  "scripts_at_build": {
+    "compare.py": "7c9bbe18c46dcd9ec0dd4fbdbc3365bae1ebd3568a300fab1a6867eeae47b134",
+    "replay.py": "9bb5909d5dabc9dbc6c35526d440645a151486903914a63066926a0f4b64130b"
+  },
+  "scripts_during_launch_series": {
+    "compare.py": "b76aa43aa05cfdc9ae914b2367afa12515a77c395cbf2b39a08ddb34c0bc01bc",
+    "replay.py": "9bb5909d5dabc9dbc6c35526d440645a151486903914a63066926a0f4b64130b"
+  },
+  "sources": {
+    "compare.py": "2e41855c024e71ab69ef1a41f57c3fe9b58c557aba9c8926d3dfbcbb3d97bc76",
+    "opening.rs": "8d4f98e83b7f679fd6f4d3a70d73e739ed4ae7e9830df3262cd0077864fba3ba",
+    "playback.rs": "8f2eb46bd9f8acee42419ff2c5e160e2d30990e08c58abcfb5230365a5aee2f3",
+    "replay.py": "98169c04196b32d2c117d2a1b0324da0d1c53520d8077b1998421ffce8045957",
+    "roles.patch": "8be4f5031764864ec11ff9bcbbfaadd8db873a256f937328e82c352a472d0c77"
+  },
+  "units": "absolute monotonic ns, exclusive frame ends",
+  "workload": "phase-1-x"
+}

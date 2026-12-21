@@ -1,0 +1,456 @@
+--- a/CamillaWatchdog/tools/n100_a/src/autonomous.rs
++++ b/CamillaWatchdog/tools/n100_a/src/autonomous.rs
+@@ -193,7 +193,8 @@
+             self.summary.measure = window.start_ns + plan.warmup_ns;
+             self.summary.end = self.summary.measure + plan.duration_ns;
+         }
+-        self.sleep(window.start_ns)?;
++        let advance = self.stimulus()["advance_ns"].as_u64().unwrap_or(0);
++        self.sleep(window.start_ns - advance)?;
+         Ok(window)
+     }
+     pub fn wait(&mut self, due: u64, bells: &[Bell], names: &[&str]) -> io::Result<Wake> {
+--- a/CamillaWatchdog/tools/n100_a/src/plan.rs
++++ b/CamillaWatchdog/tools/n100_a/src/plan.rs
+@@ -14,11 +14,29 @@
+     pub through: u64,
+ }
+
+-// Two base-2^20 digits keep both lanes nonzero and the amplitude small.
+-// The launch validator bounds the last frame to the representable range.
+-pub fn marker(seed: u32, position: u64, optical: bool) -> [i32; 2] {
+-    let code = position ^ u64::from(seed);
+-    let low = (code & 0xfffff) as i32 + 1;
+-    let high = (code >> 20) as i32 + 1;
+-    if optical { [-low, high] } else { [low, -high] }
++pub use serde_json;
++pub use sha2::{Digest, Sha256};
++
++// X uses the plan seed as the first frame of the second music marker.
++pub fn marker(change: u32, position: u64, optical: bool) -> [i32; 2] {
++    std::array::from_fn(|i| {
++        sample(
++            position as usize,
++            2 * usize::from(optical) + i,
++            position >= u64::from(change),
++        )
++    })
+ }
++
++fn sample(frame: usize, lane: usize, track: bool) -> i32 {
++    let seed = [0x1e35_a7bd, 0x78df_a593, 0xb9ba_6a35, 0xe9a5_439d][lane];
++    let mut x = frame as u32 ^ seed;
++    if track && lane < 2 {
++        x ^= 0x86b9_15c5;
++    }
++    x ^= x >> 16;
++    x = x.wrapping_mul(0x7feb_352d);
++    x ^= x >> 15;
++    x = x.wrapping_mul(0x846c_a68b);
++    (x as i32 >> 3) | 1
++}
+--- a/CamillaWatchdog/tools/wd_p1/src/peer/autonomous.rs
++++ b/CamillaWatchdog/tools/wd_p1/src/peer/autonomous.rs
+@@ -1,4 +1,6 @@
+-//! Established, supplied music conditions only. The actual DSP never leaves HOLD.
++//! Inhibited DSP start followed by the supplied settled session.
++#[path = "opening.rs"]
++mod opening;
+ use super::*;
+ use n100_a::{autonomous::Session, now_ns};
+ use pulse::Action;
+@@ -155,7 +157,7 @@
+     ];
+     let mut io = Session::open_plan(
+         &["P", "P_out", "C", "D"],
+-        &["P", "P_out", "C", "C_out", "D", "M"],
++        &["P", "P_out", "C", "C_out", "D", "M", "D_out"],
+     )?;
+     let planned = io.plan().is_some();
+     let mut exchange = Exchange::default();
+@@ -171,6 +173,7 @@
+     let mut notified = false;
+     let window = io.start(&w.key._launch, w.key.hz as u32, &bells, None)?;
+     let stop = window.stop_ns;
++    let mut opening = opening::Opening::start(w, &mut io, &window)?;
+     let mut last_revision = 0;
+     let mut last_echo = 0;
+     loop {
+@@ -178,6 +181,7 @@
+             .next()
+             .into_iter()
+             .chain(heartbeat.low)
++            .chain(opening.deadline.filter(|_| w.cut.is_none()))
+             .chain(exchange.deadline())
+             .chain(w.asserted.map(|at| at + 10 * MS).filter(|_| planned))
+             .fold(stop, u64::min);
+@@ -188,24 +192,13 @@
+         // Consume hard ends and sticky lanes before even dequeuing positives.
+         w.service(now_ns()?, None)?;
+         let first_hints = w.hints;
+-        let mut block = [0; 49];
+-        match io.link("D").read(&mut block) {
+-            Ok(48) => {
+-                let v = std::array::from_fn(|i| {
+-                    u64::from_le_bytes(block[i * 8..i * 8 + 8].try_into().unwrap())
+-                });
+-                w.service(now_ns()?, Some(Step::HeldBlock(v)))?;
+-                io.event(
+-                    now_ns()?,
+-                    "device_input",
+-                    json!({"ticket":v[0],"through":v[1],"lo_ns":v[2],"hi_ns":v[3]}),
+-                );
+-            }
+-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => (),
+-            _ => return Err(io::Error::other("incomplete DSP record")),
++        if w.cut.is_none()
++            && let Err(reason) = opening.service(w, &mut io)
++        {
++            w.invalid(now_ns()?, reason);
+         }
+         if planned && w.cut.is_none() {
+-            exchange.service(w, &mut io, settled)?;
++            exchange.service(w, &mut io, settled && opening.confirmed)?;
+         } else if !planned && let Some(msg) = io.recv("C")? {
+             lanes = Some(serde_json::from_value::<Lanes>(msg)?);
+         }
+@@ -232,6 +225,7 @@
+         }
+         heartbeat.service(w, &mut io)?;
+         if w.cut.is_some() && !notified {
++            let _ = io.send("D_out", &json!({"op":"withdraw"}));
+             io.send("P_out", &json!({"event":"fault","revision":w.revision}))?;
+             notified = true;
+         }
+@@ -289,6 +283,7 @@
+     io.finish_with(stop, || {
+         let mut facts = w.diagnostics();
+         facts["delivery"] = json!(heartbeat.delivery);
++        facts["opening"] = json!(opening);
+         facts
+     })
+ }
+--- a/CamillaWatchdog/tools/wd_p1/src/peer/policy.rs
++++ b/CamillaWatchdog/tools/wd_p1/src/peer/policy.rs
+@@ -264,6 +264,8 @@
+     pub row: [u64; 12],
+     pub safe_ticket: Option<u64>,
+     history: u64,
++    // Only the two solicited held setup transactions can have an empty span.
++    pub setup: Option<(u64, u64)>,
+ }
+ impl Assessment {
+     pub fn busy(&self) -> bool {
+@@ -290,10 +292,14 @@
+         ] = row;
+         let old = self.row;
+         let same = ticket == old[5];
++        let setup = self.setup == Some((ticket, start)) && start == end;
++        if self.setup.is_some() && !setup {
++            return Err("wrong command span");
++        }
+         if row[2..5] != [key.id, key.d, key.pipeline]
+             || stamp <= old[0]
+             || ticket == 0
+-            || start.checked_add(256) != Some(end)
++            || (!setup && start.checked_add(256) != Some(end))
+             || begin == 0
+             || begin > now
+             || now - begin >= 30 * MS
+@@ -307,7 +313,17 @@
+             return Err("assessment discontinuity");
+         }
+         match state {
+-            1 if begin <= done && done <= now && history > self.history => {
++            3 if setup
++                && begin <= done
++                && done <= now
++                && history == ticket
++                && history > self.history =>
++            {
++                self.setup = None;
++                self.safe_ticket = None;
++                self.history = history;
++            }
++            1 if !setup && begin <= done && done <= now && history > self.history => {
+                 self.safe_ticket = Some(ticket);
+                 self.history = history;
+             }
+--- a/CarmillaBackend/music/integration/phase1/src/autonomous.rs
++++ b/CarmillaBackend/music/integration/phase1/src/autonomous.rs
+@@ -688,6 +688,9 @@
+ fn writer(r: &mut Run, io: &mut Session, w: &Window, bells: &[Bell], fd: &mut File) -> Result<()> {
+     let mut f = writer::Writer::default();
+     io.sleep(w.start_ns + 1_500_000)?;
++    if io.stopped() {
++        return Ok(());
++    }
+     seed(r, io, w, &mut f, fd)?;
+     if let Some(attempt) = io.stimulus()["drop_pending_to_w"].as_u64() {
+         r.pages.pending_to_w = Some(PendingWake::Suppress(attempt));
+--- a/CarmillaDSP-Buildroot/tools/phase1-supervision/autonomous.py
++++ b/CarmillaDSP-Buildroot/tools/phase1-supervision/autonomous.py
+@@ -264,6 +264,8 @@
+             self.inputs["C"]["q"] = 4 * MS
+             self.inputs["W"]["settled"] = True
+             plan = self.request_plan["schedule"]
++            for role in "WD":
++                self.inputs[role]["advance_ns"] = self.request_plan["advance_ns"]
+             self.inputs["P"]["request_ns"] = (0 if plan["combined"] else plan["play_offset_ns"]) + 9 * MS
+             self.shutdown, self.notify = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
+             # Parent copies close after the last fork, including on setup error.
+@@ -279,7 +281,7 @@
+         self.links = {r: {} for r in ROLES}
+         channels = ("MC", "MF", "CF", "CW", "CB", "BC", "FB", "BF", "WP", "PW", "DW")
+         if self.request_plan:
+-            channels += ("CM", "WC", "MW")
++            channels += ("CM", "WC", "MW", "WD")
+         for source, target in channels:
+             tx, rx = socket.socketpair(type=socket.SOCK_SEQPACKET | socket.SOCK_NONBLOCK)
+             for sock in (tx, rx):
+@@ -441,7 +443,7 @@
+             ),
+         )
+         with phase(self.path / "phase", plan, name, "off", threads):
+-            start = NOW() + 25 * MS
++            start = NOW() + 25 * MS + self.request_plan["advance_ns"]
+             window = dict(
+                 run=self.launch["nonce"],
+                 rate_hz=self.launch["rate_hz"],
+--- a/CarmillaDSP-Buildroot/tools/phase1-supervision/autonomous_plan.py
++++ b/CarmillaDSP-Buildroot/tools/phase1-supervision/autonomous_plan.py
+@@ -7,6 +7,7 @@
+ MS = 1_000_000
+ BLOCK = 256
+ CONTROLS = {
++    **{fault: {"D": dict(fault=fault)} for fault in ("decisive", "peak", "missing", "corrupt", "stale", "missed")},
+     "renderer": {"C": {"withhold_progress": True}},
+     "demand": {"C": {"withhold_assert": True}},
+     "stop": {"M": {"stop_after_ns": 140 * MS}},
+@@ -33,9 +34,10 @@
+     integers = {"v", "rate_hz", "seed", "warmup_ns", "duration_ns", "play_offset_ns"}
+     if (
+         type(p) is not dict
+-        or p.keys() != integers | {"profile", "trace"}
++        or p.keys() != integers | {"profile", "trace", "workload"}
+         or any(type(p[k]) is not int for k in integers)
+         or p["v"] != 1
++        or p["workload"] != "phase-1-x"
+         or p["rate_hz"] not in (44100, 48000)
+         or not 0 <= p["seed"] < 2**32
+         or p["profile"] not in ("music", "combined")
+@@ -65,6 +67,7 @@
+         through=through,
+     )
+     return dict(
++        advance_ns=(((2 * rate + 255) // 256 + 4) * 256 * SECOND + rate - 1) // rate + 3 * MS,
+         plan=p,
+         plan_sha256=sha256(raw).hexdigest(),
+         schedule=schedule,
+@@ -178,7 +181,7 @@
+         complete = False
+         if start and stopped and stopped >= start + p["play_offset_ns"]:
+             failures.append(dict(role="F", at_ns=start + p["play_offset_ns"], reason="missed_join"))
+-    for event in ("capture", "assessment", "held_conversion", "scripted_pcm"):
++    for event in ("capture", "assessment", "verified_conversion", "scripted_pcm"):
+         n = count("D", event)
+         result[event + "_frames"] = credit(bounds, 0, max(0, n - 1) * BLOCK) if n is not None else None
+         complete &= n == schedule["through"] // BLOCK + 1
+@@ -220,7 +223,7 @@
+                 complete = False
+     complete &= (
+         last("W", "confirmation").get("through") == total
+-        and last("W", "device_input").get("through") == total
++        and last("W", "device_input").get("through") == total + (((2 * rate + 255) // 256 + 4) * BLOCK)
+         and count("D", "history") == total // BLOCK
+         and count("W", "device_input") == total // BLOCK
+         and count("F", "install") == count("B", "relay") == count("C", "decision")
+--- a/camilladsp-protected/src/protection/peer/autonomous.rs
++++ b/camilladsp-protected/src/protection/peer/autonomous.rs
+@@ -25,7 +25,7 @@
+
+ #[cfg(carmilla_autonomous)]
+ #[test]
+-#[ignore = "private held F fixture"]
++#[ignore = "private X fixture"]
+ fn application() {
+     ACTIVE.set(true);
+     serve(false).unwrap()
+@@ -40,7 +40,8 @@
+ pub(super) fn run(w: &mut Worker) -> Res<()> {
+     use n100_a::{autonomous::Session, now_ns};
+     use std::io::{Read, Write};
+-    let mut io = Session::open(&["input", "W"])?;
++    let mut io = Session::open(&["input", "W", "W_out"])?;
++    let mut playback = playback::Playback::new(w, &io)?;
+     let stimulus = io.stimulus();
+     let peak = stimulus["peak"] == true;
+     let suppress = stimulus["suppress"] == true;
+@@ -57,13 +58,20 @@
+     }
+     let mut bytes = [0; N * 16];
+     let mut used = 0;
++    if !playback.start(w, &mut io, &window)? {
++        io.failed_point(now_ns()?, "incomplete_start", w.through);
++        w.hold();
++        io.finish_with(window.stop_ns, || playback.report(w))?;
++        w.pipeline.take().unwrap().dispose()?;
++        return Ok(());
++    }
+     let mut pcm = 0u64;
+     let mut music_ended = false;
+-    let mut deadline = window.stop_ns;
++    let mut deadline = window.stop_ns.min(w.history.record.span.deadline);
+     loop {
+-        let wake = io.wait(deadline, &[], &["input"])?;
+-        if io.stopped() || wake.service_ns >= deadline {
+-            if !io.stopped() && deadline < window.stop_ns {
++        let wake = io.wait(deadline, &[], &["input", "W"])?;
++        if io.stopped() || wake.notice_mask & 2 != 0 || wake.service_ns >= deadline {
++            if !io.stopped() && wake.service_ns >= deadline && deadline < window.stop_ns {
+                 io.failed_point(wake.service_ns, "capture_expired", deadline);
+             }
+             w.hold();
+@@ -89,10 +97,10 @@
+         // seed has no source coordinate. A retired music pair stays silent.
+         let mut present = [false; 2];
+         if let Some(plan) = io.plan() {
+-            let first = w.through.saturating_sub(N as u64);
++            let first = pcm.saturating_sub(N as u64);
+             present = [frames[0][0] != 0, frames[0][2] != 0];
+-            let mut valid = present[1] == (plan.combined && w.through > 0);
+-            let joined = w.through > 0 && first >= plan.music_start;
++            let mut valid = present[1] == (plan.combined && pcm > 0);
++            let joined = pcm > 0 && first >= plan.music_start;
+             if joined && !present[0] {
+                 music_ended = true;
+             }
+@@ -122,7 +130,7 @@
+                 break;
+             }
+         }
+-        let second = w.through == N as u64;
++        let second = pcm == N as u64;
+         let sum = frames.iter().flatten().map(|&v| i64::from(v)).sum::<i64>();
+         io.point(
+             available,
+@@ -168,8 +176,10 @@
+             break;
+         }
+         SUPPRESS.set(second && suppress);
+-        if w.gate != Gate::Held || w.process(now, &frames, None)? {
+-            return Err("held worker produced signal".into());
++        let ok = playback.block(w, &frames, &bytes, now)?;
++        if !ok {
++            io.failed_point(now_ns()?, "direct_restriction", trip(|t| t.page.words[6]));
++            break;
+         }
+         SUPPRESS.set(false);
+         let [guard, history, publication, converted] = w.measured;
+@@ -217,7 +227,7 @@
+         }
+         io.point(
+             converted,
+-            "held_conversion",
++            "verified_conversion",
+             [
+                 ticket,
+                 w.sink.conversions,
+@@ -230,7 +240,7 @@
+             ],
+         );
+         if let Some(plan) = io.plan() {
+-            let first = w.through.saturating_sub(2 * N as u64);
++            let first = pcm.saturating_sub(N as u64);
+             if present[0] {
+                 io.prefix(false, converted, first, first - plan.music_start, N as u64);
+             }
+@@ -257,32 +267,23 @@
+             }
+             break;
+         }
+-        // Separate synthetic device observation. No signal offer, OPEN or
+-        // physical consumption is implied by the verified zero conversion.
++        // Separately scripted consumption of the accepted memory offer.
+         let lo = now_ns()?;
+         if lo >= deadline {
+             break;
+         }
+         pcm += N as u64;
++        playback.consumed(w);
+         let hi = now_ns()?;
+         io.point(
+             hi,
+             "scripted_pcm",
+             [ticket, pcm, lo, hi, guard, converted, 0, 0],
+         );
+-        let mut record = [0; 48];
+-        for (dst, word) in record
+-            .chunks_exact_mut(8)
+-            .zip([ticket, pcm, lo, hi, guard, converted])
+-        {
+-            dst.copy_from_slice(&word.to_le_bytes());
+-        }
+-        if io.link("W").write(&record)? != record.len() {
+-            return Err("progress channel".into());
+-        }
++        playback.progress(w, &io, lo, hi)?;
+     }
+     w.hold();
+-    io.finish(window.stop_ns)?;
++    io.finish_with(window.stop_ns, || playback.report(w))?;
+     if let Some(p) = w.pipeline.take() {
+         p.dispose()?;
+     }
+--- a/camilladsp-protected/src/protection/peer.rs
++++ b/camilladsp-protected/src/protection/peer.rs
+@@ -6,6 +6,7 @@
+ mod local;
+ mod pcm;
+ mod pipeline;
++mod playback;
+ mod transport;
+ mod workload;
+
+@@ -432,7 +433,10 @@
+             assert!(block.waveforms.iter().flatten().all(|&x| x == 0.));
+         }
+         self.measured = [now, 0, 0, 0];
+-        let stale = stale || now >= s.deadline;
++        let stale = stale
++            || now >= s.deadline
++            || (send && now >= self.lease)
++            || matches!(self.gate, Gate::Pending { until, .. } if now >= until);
+         let after = self.engine.observation();
+         r.decision = Some(after);
+         if result != Output::Discard && self.engine.incident.complete() {
+@@ -460,6 +464,9 @@
+                 .ok_or("exposure overflow")?;
+             s.deadline = s.deadline.min(self.lease);
+             if opening {
++                if let Gate::Pending { until, .. } = self.gate {
++                    s.deadline = s.deadline.min(until);
++                }
+                 self.engine.begin(Context::Normal);
+                 self.gate = Gate::Open;
+             }
+@@ -485,7 +492,10 @@
+             if inject("padding") {
+                 block.valid_frames = 0
+             }
+-            if !self.covered(now) || !self.sink.convert(block) || !self.covered(now) {
++            if !self.covered(autonomous::clock(now))
++                || !self.sink.convert(block)
++                || !self.covered(autonomous::clock(now))
++            {
+                 self.fail(now);
+                 return Ok(false);
+             }
+@@ -501,6 +511,7 @@
+                 self.fail(now);
+                 return Ok(false);
+             };
++            self.measured[3] = autonomous::clock(now);
+             self.sink.authorize(self.history.record.span);
+             self.backlog = backlog;
+             cut("authorized");
